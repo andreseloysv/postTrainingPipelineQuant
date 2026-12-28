@@ -1,0 +1,504 @@
+/* Charts, tables and the frame of the 3D figure, for the app and the website. Hallmark · v2.0.0, see style.css */
+
+.quiet {
+  color: var(--dim);
+  font-size: var(--label);
+  text-wrap: pretty;
+}
+* + .quiet {
+  margin-top: 12px;
+}
+.quiet:empty {
+  display: none;
+}
+
+/* the frame of the 3D figure ----------------------------------------------------------------------- */
+
+.figure3d {
+  position: relative;
+  height: clamp(320px, 58svh, 560px);
+}
+.figure3d canvas {
+  --across: linear-gradient(to right, transparent, var(--ink) 5% 95%, transparent);
+  --down: linear-gradient(transparent, var(--ink) 6% 94%, transparent);
+  display: block;
+  width: 100%;
+  height: 100%;
+  mask: var(--across), var(--down);
+  mask-composite: intersect;
+  cursor: grab;
+}
+.figure3d canvas:active {
+  cursor: grabbing;
+}
+.figure3d canvas.pointing {
+  cursor: pointer;
+}
+.tags > * {
+  position: absolute;
+  top: 0;
+  left: 0;
+  padding: 0 0 var(--line, 16px) 8px;
+  border: 0;
+  border-left: 1px solid var(--hair-strong);
+  background: transparent;
+  color: var(--mut);
+  font-size: var(--label);
+  line-height: 1.35;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tags > *::after {
+  content: "";
+  position: absolute;
+  bottom: -2px;
+  left: -3px;
+  width: 5px;
+  height: 5px;
+  background: var(--mut);
+}
+.tags b {
+  display: block;
+  color: var(--ink);
+  font-weight: 500;
+}
+.tags span {
+  display: block;
+}
+.tags .below {
+  padding: var(--line) 0 0 8px;
+}
+.tags .below::after {
+  top: -2px;
+  bottom: auto;
+}
+.tags .left {
+  padding-right: 8px;
+  padding-left: 0;
+  border-right: 1px solid var(--hair-strong);
+  border-left: 0;
+  text-align: right;
+}
+.tags .left::after {
+  right: -3px;
+  left: auto;
+}
+.tags > *:is(:hover, [aria-current="true"]) {
+  border-color: var(--accent);
+}
+.tags > *:is(:hover, [aria-current="true"])::after {
+  background: var(--accent);
+}
+.tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  max-width: 260px;
+  padding: 8px 12px;
+  border: 1px solid var(--hair-strong);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--mut);
+  font-size: var(--label);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.tip > :is(b, span) {
+  display: block;
+}
+.tip b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.tip dl {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 0 12px;
+}
+.tip dt {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* tables ------------------------------------------------------------------------------------- */
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--label);
+  font-variant-numeric: tabular-nums;
+}
+th {
+  padding: 0 0 8px;
+  color: var(--dim);
+  font-weight: 400;
+  text-align: left;
+  vertical-align: bottom;
+}
+td {
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+}
+table:not(:has(thead)) tr:first-child td {
+  border-top: 0;
+}
+:is(td, th) + :is(td, th) {
+  padding-left: 16px;
+}
+:is(td, th).number {
+  text-align: right;
+}
+.scroll {
+  overflow-x: auto;
+}
+tr[data-pick] {
+  cursor: pointer;
+}
+tr[data-pick]:hover td,
+tr[aria-selected="true"] td {
+  background: var(--raised);
+}
+tr[aria-selected="true"] td:first-child {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+table:has([data-pick]) :is(th, td):first-child {
+  padding-left: 12px;
+}
+table:has([data-pick]) :is(th, td):last-child {
+  padding-right: 12px;
+}
+td button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+details {
+  margin-top: 12px;
+  color: var(--dim);
+  font-size: var(--label);
+}
+summary {
+  width: fit-content;
+  cursor: pointer;
+}
+summary:hover {
+  color: var(--ink);
+}
+details > * + * {
+  margin-top: 12px;
+}
+details .scroll {
+  max-height: 320px;
+  overflow: auto;
+}
+.matrix {
+  table-layout: fixed;
+}
+.matrix thead :is(td, th) {
+  border: 0;
+  text-align: center;
+}
+.matrix tbody th {
+  padding: 0;
+  vertical-align: middle;
+}
+.matrix tbody td {
+  padding: 8px 0;
+  border: 2px solid var(--bg);
+  text-align: center;
+}
+.matrix td.right {
+  outline: 1px solid var(--hair-strong);
+  outline-offset: -4px;
+}
+.meter {
+  position: relative;
+  min-width: 96px;
+  height: 8px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--learning) 22%, var(--bg));
+  overflow: hidden;
+}
+.meter i {
+  position: absolute;
+  inset: 0;
+  border-radius: 4px;
+  background: var(--learning);
+  transform-origin: left;
+}
+
+/* windows, answers, checks -------------------------------------------------------------------- */
+
+.windows {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 12px;
+}
+.windows button {
+  padding: 8px 12px 12px;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--dim);
+  font-size: var(--label);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+.windows button:hover {
+  border-color: var(--hair-strong);
+}
+.windows button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+.windows span {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+}
+.windows b {
+  overflow: hidden;
+  color: var(--ink);
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.spark {
+  display: block;
+  width: 100%;
+  height: 56px;
+  margin-top: 8px;
+}
+.spark .line {
+  vector-effect: non-scaling-stroke;
+}
+.talk {
+  max-width: 96ch;
+  padding: 2px 0 2px 16px;
+  border-left: 2px solid var(--hair-strong);
+  color: var(--mut);
+  font: 400 var(--small) / 1.65 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.talk + .talk {
+  margin-top: 16px;
+}
+.talk.model {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.drafts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px 32px;
+}
+.drafts .talk {
+  margin: 0;
+}
+.checks {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checks li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 0 12px;
+}
+.checks span {
+  display: block;
+  color: var(--dim);
+  font-size: var(--label);
+}
+.verdict {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: var(--go);
+  stroke-width: 2;
+}
+.verdict.failed {
+  stroke: var(--stop);
+}
+.checks .verdict {
+  margin-top: 4px;
+}
+
+/* charts ----------------------------------------------------------------------------------- */
+
+.chart {
+  position: relative;
+  min-width: 0;
+}
+.chart > svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.chart.picks > svg {
+  cursor: pointer;
+}
+.chart text {
+  fill: var(--dim);
+  font: 400 12px var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.chart .strong {
+  fill: var(--ink);
+  font-weight: 500;
+}
+.grid {
+  stroke: var(--hair);
+}
+.zero {
+  stroke: var(--hair-strong);
+}
+.reference {
+  fill: none;
+  stroke: var(--dim);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 4;
+}
+.line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.raw {
+  fill: none;
+  stroke-width: 1;
+  stroke-linejoin: round;
+  opacity: 0.35;
+}
+.area {
+  opacity: 0.1;
+}
+.dot {
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.cross {
+  stroke: var(--hair-strong);
+}
+.flag {
+  stroke: var(--hair-strong);
+}
+.hidden-part {
+  fill: var(--raised);
+}
+.picked {
+  fill: var(--raised);
+}
+.column {
+  fill: var(--hair);
+}
+.possible {
+  fill: none;
+  stroke: var(--dim);
+}
+.earned {
+  fill: var(--learning);
+}
+.lost {
+  fill: var(--loss);
+}
+.nothing {
+  fill: var(--dim);
+}
+.mean {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.answer {
+  fill: var(--learning);
+  stroke: var(--bg);
+  stroke-width: 2;
+}
+.answer.less {
+  fill: var(--bg);
+  stroke: var(--learning);
+  stroke-width: 1.5;
+}
+.answer.failed {
+  fill: var(--loss);
+}
+.chart .count {
+  fill: var(--on-accent);
+  font-size: 11px;
+  font-weight: 500;
+  pointer-events: none;
+}
+.chart .count:is(.less, .failed) {
+  fill: var(--ink);
+}
+.ring {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-bottom: 20px;
+  color: var(--mut);
+  font-size: var(--label);
+}
+.legend span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.legend i {
+  flex: none;
+  box-sizing: border-box;
+}
+.legend .line {
+  width: 16px;
+  height: 2px;
+  background: var(--key);
+}
+.legend .dashes {
+  width: 16px;
+  border-top: 1.5px dashed var(--dim);
+}
+.legend .tick {
+  width: 2px;
+  height: 14px;
+  background: var(--key);
+}
+.legend :is(.dot, .ring) {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--key);
+  border-radius: 50%;
+}
+.legend .dot {
+  background: var(--key);
+}
+.legend :is(.box, .outline) {
+  width: 8px;
+  height: 14px;
+  border: 1px solid var(--key, var(--dim));
+  border-radius: 2px;
+}
+.legend .box {
+  background: var(--key);
+}
+.legend .veil {
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--hair-strong);
+  border-radius: 2px;
+  background: var(--raised);
+}

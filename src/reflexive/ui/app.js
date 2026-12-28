@@ -1,6 +1,7 @@
-import { h, lines, percent, signed, whole } from "./dom.js";
+import { h, percent, signed } from "./dom.js";
 import { Page, STATIONS } from "./pages.js";
 import { Player, SPEEDS } from "./player.js";
+import { Labels, tellDay } from "./scene/labels.js";
 import { World } from "./scene/world.js";
 import { Source } from "./source.js";
 import { captured, era } from "./state.js";
@@ -61,7 +62,7 @@ function look(key, { remember = true } = {}) {
 function saveUrl() {
   const url = new URL(location.href);
   url.searchParams.set("run", runId ?? "");
-  for (const once of ["step", "tour"]) url.searchParams.delete(once);
+  for (const once of ["step", "window", "tour"]) url.searchParams.delete(once);
   url.hash = station;
   try {
     history.replaceState(null, "", url);
@@ -77,12 +78,8 @@ const canvas = $("canvas");
 const tip = $("tip");
 let shown = null;
 
-const tags = new Map(STATIONS.slice(1).map(([key, name]) => {
-  const value = h("span");
-  const node = h("button", { type: "button", tabindex: -1, onclick: () => look(key) }, h("b", null, name), value);
-  $("tags").append(node);
-  return [key, { node, value }];
-}));
+const labels = new Labels(world, $("tags"), STATIONS.slice(1), (key, ...text) =>
+  h("button", { type: "button", tabindex: -1, onclick: () => look(key) }, text));
 
 function arrange(figure) {
   if (figure === shown) return;
@@ -97,45 +94,11 @@ function arrange(figure) {
 // It sleeps while nobody can see it: on the flat pages, and when the page is scrolled past it.
 new IntersectionObserver(([{ isIntersecting }]) => (isIntersecting ? world.wake(player.state) : world.sleep())).observe($("figure"));
 
-world.stage.onDraw(() => {
-  if ($("tags").hidden) return;
-  for (const [key, { x, y, line }] of world.anchors()) {
-    const { node } = tags.get(key);
-    const left = x + node.offsetWidth > canvas.clientWidth;
-    node.classList.toggle("below", line < 0);
-    node.classList.toggle("left", left);
-    node.style.setProperty("--line", `${Math.abs(line)}px`);
-    node.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(${left ? "-100%" : "0"}, ${line < 0 ? "0" : "-100%"})`;
-  }
-});
-
-function drawTags({ market, tasks, episodes, finished, run, gate, league }) {
-  const text = {
-    market: market && (market.calendar ? `${market.calendar.symbol}, one year` : market.efficiency > 0.005 ? `${percent(market.efficiency)} harvested` : "untouched"),
-    tasks: tasks && `${run.config.rl.tasks} windows`,
-    answers: episodes ? `${percent(finished)} finished` : tasks && "writing",
-    model: run && run.model.replace(/-4bit$/, ""),
-    gate: gate ? `${gate.checks.filter((c) => c.passed).length} of ${gate.checks.length} passed` : run && "no exam yet",
-    league: run && (league.length ? `${league.length} promoted` : "no champion yet"),
-  };
-  for (const [key, { value }] of tags) if (value.textContent !== (text[key] || "")) value.textContent = text[key] || "";
-}
-
 canvas.addEventListener("pointermove", ({ offsetX, offsetY, buttons }) => {
   const under = buttons ? null : world.pick(offsetX, offsetY);
-  const day = shown === "calendar" ? under?.day : null;
   canvas.classList.toggle("pointing", shown === "loop" && Boolean(under));
-  for (const [key, { node }] of tags) node.setAttribute("aria-current", String(shown === "loop" && under?.station === key));
-  tip.hidden = !day;
-  if (!day) return;
-  tip.replaceChildren(...lines(
-    `${signed((Math.exp(day.change) - 1) * 100, 1)}%`,
-    day.date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }),
-    `closed at ${whole(day.close)} dollars`,
-    ["trained on", "left out, so that nothing leaks", "judged"][day.split],
-  ));
-  const right = offsetX > canvas.clientWidth / 2;
-  tip.style.transform = `translate(${offsetX + (right ? -14 : 14)}px, ${offsetY + 14}px) translateX(${right ? "-100%" : "0"})`;
+  labels.mark(shown === "loop" && under?.station);
+  tellDay(tip, shown === "calendar" ? under?.day : null, offsetX, offsetY, canvas.clientWidth);
 });
 canvas.addEventListener("pointerleave", hideTip);
 let pressed = [0, 0];
@@ -148,7 +111,7 @@ canvas.addEventListener("click", ({ offsetX, offsetY }) => {
 
 function hideTip() {
   tip.hidden = true;
-  for (const { node } of tags.values()) node.removeAttribute("aria-current");
+  labels.mark(null);
 }
 
 // playback --------------------------------------------------------------------------------------
@@ -196,7 +159,7 @@ function draw() {
   liveButton.hidden = !unfollow || player.live;
   const now = state.market ? era(state.market.generation, state.market.calendar) : "";
   output.replaceChildren(h("b", null, `Step ${state.step} of ${strip.steps}`), now);
-  drawTags(state);
+  labels.show(state);
   world.write(now, state.run ? note(state) : "");
   showNotice(state);
 }
@@ -325,7 +288,11 @@ const params = new URLSearchParams(location.search);
 look(location.hash.slice(1), { remember: false });
 try {
   await openRun(params.get("run"), await listRuns());
-  if (params.has("step")) player.seekStep(Number(params.get("step")));
+  if (params.has("window")) ctx.picked.task = Number(params.get("window")) - 1;
+  if (params.has("step")) {
+    player.toggle(false); // a link to a moment shows that moment
+    player.seekStep(Number(params.get("step")));
+  }
   if (params.has("tour")) tour.start();
 } catch (error) {
   complain(error.message);
