@@ -31,6 +31,7 @@ const charts = {
       ],
       flags: run.promoted.map(([x, generation]) => ({ x, name: `promoted, market ${generation}` })),
       range: [0, run.steps],
+      cover: data.runs.flatMap(({ policy, best }) => [...policy, ...best].map(([, reward]) => reward)),
     });
     return chart;
   },

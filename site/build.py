@@ -29,6 +29,7 @@ PAGE = ROOT / "src/reflexive/ui"
 REPOSITORY = "https://github.com/andreseloysv/postTrainingPipelineQuant"
 SITE = "https://andreseloysv.github.io/postTrainingPipelineQuant/"
 
+SHOWN = "qwen3-seed-11.json.gz"  # the run that the explanations take their numbers from
 EXAMPLE = {"file": "qwen3-seed-11.json.gz", "step": 55, "window": 7}  # its six answers disagree
 LOOP = {"file": "qwen3-seed-11.json.gz", "steps": (59, 61)}  # around a promotion
 
@@ -213,7 +214,7 @@ CHECKS = {
 }
 
 
-def gate(run: Run) -> str:
+def gate(run: Run) -> dict[str, str]:
     """The six checks at the first promotion and at the last exam."""
     exams = run.of("gate")
     shown = [next(g for g in exams if g["passed"]), exams[-1]]
@@ -225,7 +226,10 @@ def gate(run: Run) -> str:
             cells.append(f"{style(check['value'])} {RIGHT if check['passed'] else WRONG}")
         rows.append([f"<b>{name[0].upper() + name[1:]}</b><span>{why}</span>", limit, *cells])
     heads = ["Check", "Needs", *(f"Step {g['step']}, {'promoted' if g['passed'] else 'refused'}" for g in shown)]
-    return table(heads, rows, kind="checks-table")
+    note = f"Values from the run with seed {run.config['seed']}."
+    if run.file == "qwen3-seed-11.json.gz":
+        note += " Its comparisons were not charged for looks yet. Charged, both decisions stay the same."
+    return {"gate": table(heads, rows, kind="checks-table"), "gate.note": note}
 
 
 def league(run: Run) -> list[list[float]]:
@@ -319,7 +323,7 @@ def build(folder: Path) -> None:
         shutil.rmtree(folder)
     runs = Run.all()
     qwen = [run for file, run in runs.items() if file.startswith("qwen")]
-    main, fast, real = runs[EXAMPLE["file"]], runs["fast.json.gz"], runs["real.json.gz"]
+    shown, fast, real = runs[SHOWN], runs["fast.json.gz"], runs["real.json.gz"]
 
     shutil.copytree(PAGE, folder / "replay")
     page = folder / "replay/index.html"
@@ -340,12 +344,12 @@ def build(folder: Path) -> None:
     prices = [event for event in real.events if event["type"] in ("started", "market")]
     (folder / "prices.json").write_text(dump(prices))
 
-    at = next(e for e in main.of("tasks") if e["step"] == EXAMPLE["step"])["tasks"][EXAMPLE["window"]]
+    window = next(e for e in runs[EXAMPLE["file"]].of("tasks") if e["step"] == EXAMPLE["step"])["tasks"][EXAMPLE["window"]]
     generations = league(fast)
     data = {
         "runs": [curve(run) for run in qwen],
         "league": generations,
-        "window": {"path": at["path"], "ahead": at["ahead"]},
+        "window": {"path": window["path"], "ahead": window["ahead"]},
         "loop": LOOP["steps"][0],
     }
     names = ["original", *(str(g[0]) for g in generations[1:])]
@@ -354,17 +358,17 @@ def build(folder: Path) -> None:
         "data": dump(data).replace("<", "\\u003c"),
         "runs": "".join(result(run, k) for k, run in enumerate(qwen)),
         "runs.count": str(len(qwen)),
-        "finishing": finishing(main),
-        "gate": gate(main),
+        "finishing": finishing(shown),
         "loop.steps": f"{LOOP['steps'][0]} to {LOOP['steps'][1]}",
         "loop.run": runs[LOOP["file"]].name,
         "league": table(
             ["Market", "Best possible", "Keeps learning", "Frozen"],
             [[name, *(signed(v) for v in row[1:])] for name, row in zip(names, generations, strict=True)],
         ),
-        **stations(main),
-        **example(main),
-        **last_lines(main),
+        **stations(shown),
+        **example(runs[EXAMPLE["file"]]),
+        **last_lines(shown),
+        **gate(shown),
         **real_prices(real),
     }
     (folder / "index.html").write_text(fill("index.html", values))

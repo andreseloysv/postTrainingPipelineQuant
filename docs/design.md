@@ -32,7 +32,7 @@ A window is described by scale-free numbers only.
 
 **Numbers with their meaning in words.** To a 0.6B model `0.53` is four characters. It has read "moves revert"
 many times. So each number comes with one of five phrases that compare it with other training windows. Little
-is lost: rounding three numbers to five steps keeps +0.258 of the +0.349 *(measure: words)*. In a supervised
+is lost: rounding three numbers to five steps keeps +0.258 of the +0.349, or 74% *(measure: words)*. In a supervised
 test with the right answers, the model picked the right strategy in half of the windows after 10 updates with
 words, and not at all with neutral ranks ("low", "high").
 

@@ -142,6 +142,12 @@ uv run pytest               # everything, about a minute
 uv run pytest -m "not gpu"  # without the language model
 ```
 
+The website is built from the recordings and the notes, and published with every push:
+
+```bash
+uv run --only-group site python site/build.py _site
+```
+
 ## Licences
 
 The code is under the [GPL-3.0](LICENSE). The page ships [three.js](https://threejs.org) (MIT) and

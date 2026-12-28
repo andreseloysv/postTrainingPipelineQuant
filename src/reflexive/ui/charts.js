@@ -98,6 +98,7 @@ class Chart {
  *   value holds until the next one
  * flags: [{ x, name }], moments with a name, such as a promotion
  * hidden: from this value on, the axis lies in the future
+ * cover: values that the scale has to include, so that charts side by side can share one
  */
 export class LineChart extends Chart {
   constructor({ format = signed, x = "Step", says = (at) => `${x} ${at}`, names = 0, smooth = 1, area = false, stepped = true, numbers = true, onPick, ...rest }) {
@@ -110,17 +111,17 @@ export class LineChart extends Chart {
   }
 
   update(data) {
-    Object.assign(this, { references: [], flags: [], range: null, hidden: null, ...data });
+    Object.assign(this, { references: [], flags: [], range: null, hidden: null, cover: [], ...data });
     this.draw();
     this.list();
   }
 
   draw() {
-    const { width, height, series, references, flags } = this;
+    const { width, height, series, references, flags, cover } = this;
     if (!width || !series) return;
     const tall = height > 120;
     const xs = [...new Set(series.flatMap((s) => s.points.map(([x]) => x)))].sort((a, b) => a - b);
-    const ys = [...series, ...references].flatMap((s) => s.points.map(([, y]) => y));
+    const ys = [...cover, ...[...series, ...references].flatMap((s) => s.points.map(([, y]) => y))];
     if (this.area) ys.push(0);
     const pad = (Math.max(...ys) - Math.min(...ys) || 0.1) * 0.08;
     const [low, high] = [Math.min(...ys) - pad, Math.max(...ys) + pad];

@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -32,6 +33,12 @@ def test_the_page_says_what_the_recordings_say(script, built):
             for exam in (run.exams("base model")[0], run.exams("start")[0], run.exams()[-1]):
                 assert script.signed(exam["score"]) in page
     assert "{{" not in page and "{{" not in (built / "notes/index.html").read_text()
+
+
+def test_the_page_takes_its_other_numbers_from_the_notes():
+    notes = (ROOT / "docs/design.md").read_text()
+    shares = set(re.findall(r"[\d.]+%", (ROOT / "site/index.html").read_text()))
+    assert len(shares) > 8 and {share for share in shares if share not in notes} == set()
 
 
 def test_the_replay_works_without_a_server(built):
