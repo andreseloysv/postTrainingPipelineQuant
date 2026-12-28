@@ -10,10 +10,8 @@ from __future__ import annotations
 
 import gzip
 import json
-import os
 import re
 import shutil
-import subprocess
 import sys
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -26,8 +24,12 @@ from markdown_it import MarkdownIt
 HERE = Path(__file__).parent
 ROOT = HERE.parent
 PAGE = ROOT / "src/reflexive/ui"
-REPOSITORY = "https://github.com/andreseloysv/postTrainingPipelineQuant"
-SITE = "https://andreseloysv.github.io/postTrainingPipelineQuant/"
+CODE = "https://github.com/andreseloysv/postTrainingPipelineQuant"
+LINKS = {
+    "site": "https://andreseloysv.github.io/postTrainingPipelineQuant/",
+    "code": CODE,
+    "files": f"{CODE}/blob/main",
+}
 
 SHOWN = "qwen3-seed-11.json.gz"  # the run that the explanations take their numbers from
 EXAMPLE = {"file": "qwen3-seed-11.json.gz", "step": 55, "window": 7}  # its six answers disagree
@@ -35,13 +37,6 @@ LOOP = {"file": "qwen3-seed-11.json.gz", "steps": (59, 61)}  # around a promotio
 
 RIGHT = '<svg class="verdict passed" viewBox="0 0 16 16" role="img" aria-label="passed"><path d="m2.5 8.5 3.5 3.5 7.5-8"/></svg>'
 WRONG = '<svg class="verdict failed" viewBox="0 0 16 16" role="img" aria-label="failed"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>'
-
-
-def branch() -> str:
-    """The site links to the code it was built from."""
-    git = ["git", "-C", str(ROOT), "branch", "--show-current"]
-    here = subprocess.run(git, capture_output=True, text=True).stdout.strip()
-    return os.environ.get("GITHUB_REF_NAME") or here or "main"
 
 
 # recordings -------------------------------------------------------------------------------------
@@ -271,11 +266,11 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", re.sub(r"^\d+\.\s*", "", text.lower())).strip("-")
 
 
-def notes(files: str) -> dict[str, str]:
+def notes() -> dict[str, str]:
     """docs/design.md with a table of contents. Bold openings of paragraphs get an address too."""
     text = (ROOT / "docs/design.md").read_text()
     text = text.split("\n", 2)[2]  # the page has its own title
-    text = text.replace("](../", f"]({files}/")
+    text = text.replace("](../", f"]({LINKS['files']}/")
     parser = MarkdownIt("commonmark", {"typographer": True}).enable(["table", "smartquotes"])
     tokens = parser.parse(text)
     contents = []
@@ -333,12 +328,6 @@ def build(folder: Path) -> None:
     for name in ("site.css", "site.js"):
         shutil.copy(HERE / name, folder / name)
 
-    here = branch()
-    links = {
-        "site": SITE,
-        "code": REPOSITORY if here == "main" else f"{REPOSITORY}/tree/{here}",
-        "files": f"{REPOSITORY}/blob/{here}",
-    }
     dump = lambda value: json.dumps(value, separators=(",", ":"), ensure_ascii=False)  # noqa: E731
     (folder / "loop.json").write_text(dump(excerpt(runs[LOOP["file"]], *LOOP["steps"])))
     prices = [event for event in real.events if event["type"] in ("started", "market")]
@@ -354,7 +343,7 @@ def build(folder: Path) -> None:
     }
     names = ["original", *(str(g[0]) for g in generations[1:])]
     values = {
-        **links,
+        **LINKS,
         "data": dump(data).replace("<", "\\u003c"),
         "runs": "".join(result(run, k) for k, run in enumerate(qwen)),
         "runs.count": str(len(qwen)),
@@ -373,7 +362,7 @@ def build(folder: Path) -> None:
     }
     (folder / "index.html").write_text(fill("index.html", values))
     (folder / "notes").mkdir()
-    (folder / "notes/index.html").write_text(fill("notes.html", links | notes(links["files"])))
+    (folder / "notes/index.html").write_text(fill("notes.html", LINKS | notes()))
     if wrong := broken(folder):
         sys.exit("Links that lead nowhere:\n" + "\n".join(wrong))
 
