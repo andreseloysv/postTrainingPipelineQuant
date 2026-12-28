@@ -1,0 +1,199 @@
+# Design notes
+
+For readers who know quant research or reinforcement learning and want to check the reasoning.
+Where a number says *(measure: name)*, `uv run python benchmarks/measure.py name` prints it again.
+
+## 1. A market with a known answer comes first
+
+On real prices a flat learning curve has two explanations: there is no edge, or the pipeline is broken.
+Nobody can tell which. The arena removes the second one. It plants three edges and one state without any:
+
+| State   | What happens                      | What earns  |
+| ------- | --------------------------------- | ----------- |
+| trend   | a persistent drift                | momentum    |
+| range   | a pull back to an anchor          | reversion   |
+| squeeze | volatility dries up, then a break | breakout    |
+| noise   | nothing to predict                | staying out |
+
+Told the hidden state, the best orders earn +0.349 per window. The best single order for everything earns
++0.071 *(measure: words)*. The distance between the two is what there is to learn.
+
+**The market answers.** When a policy is promoted, the edges it harvested shrink, and some of its setups turn
+into traps that only volume gives away. Edges that nobody trades recover. This is a model of crowding, not
+an estimate of it: the rate of decay is a setting. Its job is to keep the benchmark from saturating, and to
+show what happens to a champion that stops learning.
+
+## 2. What the model reads
+
+**No ticker, no date, no price level.** Language models have read about every famous crash, and agents that
+look good on past prices lose most of it after their training cutoff
+([Look-Ahead-Bench](https://arxiv.org/pdf/2601.13770), [BlindTrade](https://arxiv.org/html/2603.17692)).
+A window is described by scale-free numbers only.
+
+**Numbers with their meaning in words.** To a 0.6B model `0.53` is four characters. It has read "moves revert"
+many times. So each number comes with one of five phrases that compare it with other training windows. Little
+is lost: rounding three numbers to five steps keeps +0.258 of the +0.349 *(measure: words)*. In a supervised
+test with the right answers, the model picked the right strategy in half of the windows after 10 updates with
+words, and not at all with neutral ranks ("low", "high").
+
+**Some contexts have lost a rule.** An order only counts with `is_done`. In a quarter of the tasks the
+instructions look like a compacted summary that no longer mentions it. A prompted model can lose that rule.
+A trained one has it in its weights. The exam measures both cases.
+
+## 3. Reward
+
+    reward = (sum(x) - 0.15 * sum(x^2)) / sqrt(24)        x = net result per hour, in units of volatility
+
+- Fees are 4 basis points per trade, plus slippage that grows with volatility.
+- The second term charges for risk. Doubling a bet does not double the reward, and the best size is
+  proportional to edge over variance. Raw profit would teach the model to gamble.
+- Staying out earns 0. An order that is never finished costs 1, so failing never pays.
+- In the arena one decision is traded on many independent futures and averaged. A simulator can replay a
+  moment, a real market cannot, so on real prices there is exactly one.
+
+## 4. Learning
+
+**Compared with the group, not with zero.** Every window is answered several times, and only the distance to the
+group's average trains the model (GRPO). What the market did to everybody cancels. With random decisions that is
+29% of the reward's variance in the arena and 42% on real prices *(measure: baseline)*, and it grows as the
+policy makes up its mind. The distance is not divided by the group's spread: a window where the choice hardly
+matters should teach little.
+
+**A warm start without knowledge.** The untrained model finishes 1% of its orders, because it writes the call in
+another format. So it first sees well-formed calls whose every decision is drawn at random. Skill that shows up
+later can only come from reward. Each strategy appears equally often in every batch: when an early version left
+reversion at 3%, reinforcement learning never found out when it pays.
+
+**A charge for drifting.** The policy pays for every nat it moves away from the warm start. As the warm start is
+undecided, this acts as a bonus for staying undecided until the evidence is in.
+
+| Charge | Promotions in 300 steps | Entropy at the end | Learning champion | First champion, frozen |
+| ------ | ----------------------- | ------------------ | ----------------- | ---------------------- |
+| 0      | 3.7                     | 0.41               | +0.066            | −0.001                 |
+| 0.02   | 3.0                     | 0.50               | +0.056            | +0.002                 |
+| 0.05   | 4.0                     | 0.70               | +0.053            | −0.003                 |
+| 0.1    | 2.3                     | 0.87               | +0.055            | −0.013                 |
+
+Fast policy, means over three seeds, reward in the last market generation *(measure: drift)*. More promotions
+also mean a harder market, so compare within a row, not between rows. In every row the champion that stopped
+learning has lost its whole edge. The fast policy learns with any charge.
+
+The language model needs it for two reasons. One is the credit described next. The other is its language: a few
+times in a run it starts to repeat itself, in up to 18 of the 72 answers of a step. Such an answer can be 100 nats away
+from the warm start and pays 10 for it, about twenty times what a good order earns. The next step is nearly free of
+it. Step 125 of the recording with seed 11 shows a case under *Answers*.
+
+**A strategy has to survive until it can be used.** A language model cannot tell windows apart at first, so every
+strategy is judged by its average over all of them. Reversion is right in a range and a disaster in a squeeze.
+On average it loses, the usual credit drops it within a few steps, and then there is nothing left to learn from.
+
+|                                            | momentum | reversion | breakout | staying out |
+| ------------------------------------------ | -------- | --------- | -------- | ----------- |
+| earns on average                           | −0.07    | −0.64     | −0.09    | 0           |
+| where a blind policy settles, usual credit | 25%      | 0.1%      | 21%      | 53%         |
+| where it settles with softmax credit       | 16%      | 25%       | 35%      | 25%         |
+
+*(measure: credit)* The language model therefore gets a softmax over the rewards of its group as credit. It asks in
+which windows an answer is the best one, not what it earns on average. With the charge for drifting there is one
+best policy p\*, and this credit follows the gradient of KL(p\* ‖ p) instead of KL(p ‖ p\*): it covers everything that
+is right somewhere. The idea is the one behind [MPO](https://arxiv.org/abs/1806.06920), and the collapse it prevents
+is described in [FlowRL](https://arxiv.org/abs/2509.15207). The price is that noisy rewards favour volatile
+answers. So it is used where a decision is averaged over 64 futures, and not on real prices.
+
+**The same credit makes details visible.** These are the recorded answers of the language model, credited in both ways.
+The numbers say how many standard errors lie between the better setting and the other one *(measure: signal)*:
+
+| Better setting, and what it is compared with | Usual credit | Softmax credit |
+| -------------------------------------------- | ------------ | -------------- |
+| trend: momentum, other strategies            | 7.4          | 8.4            |
+| trend: momentum over 96 bars, over 12        | 1.5          | 4.9            |
+| range: reversion, other strategies           | 16.6         | 18.8           |
+| range: reversion over 96 bars, over 12       | 2.1          | 7.1            |
+| squeeze: breakout, other strategies          | 14.3         | 23.1           |
+| squeeze: breakout over 48 bars, over 96      | 1.7          | 7.7            |
+| noise: staying out, other strategies         | 13.6         | 20.7           |
+
+The usual credit hardly says which lookback pays. A single reversion in a squeeze costs 1.5 and moves the average of
+its whole group, and that hides differences of 0.1 between good orders. Softmax credit only asks which answer is best.
+
+**A slow start and an average.** One update can change a small model's mind. In a test run the exam fell from +0.03
+at step 25 to −0.10 at step 50, while the reward during training kept rising: the most likely answer to a squeeze
+had moved from breakout to reversion. Such changes are not random. The mix of strategies swings with a period of
+about eleven steps, because the optimiser overshoots. So the learning rate grows over the first 20 steps, and exams
+and champions use a running average over about ten, which cancels most of a swing. The average starts anew after a
+promotion, so that it does not drag the old market along. The fast policy needs neither, and a hosted service cannot
+average weights.
+
+## 5. The gate
+
+A checkpoint becomes champion only if it passes all six checks:
+
+| Check                         | Why |
+| ----------------------------- | --- |
+| beats the champion            | Paired on identical windows, bootstrap over whole hours, one-sided 95% bound, lowered with every look |
+| beats one fixed rule          | The same test. A model that found one good order for everything has not learned to read the market |
+| not a lucky draw              | Deflated Sharpe ratio, charged for every look at the exam |
+| cannot see the future         | The same orders on futures with shuffled signs must earn nothing before costs |
+| finishes its orders           | At least 95%, also when the rule is missing from the context |
+| still speaks the same language | A limit on the total drift |
+
+**Every look is charged, across runs.** The best of 20 checkpoints without any skill passes a naive test in 67% of
+the cases, and in 0.7% once every look is charged. The two comparisons need the same charge: a policy exactly as
+good as the fixed rule, examined 12 times, would be promoted at some point in 14 to 39% of the runs. With the
+charge it is 5 to 7% *(measure: looks)*. The exam is identified by a hash of its prices, so changing a setting or
+starting again does not reset the count.
+
+**Five coins are not five observations.** Results of one order on five coins at the same hour have a
+correlation of 0.50. Counting each coin calls 17% of the policies without skill skilled, where 5% are allowed.
+Counting each hour once gives 4% *(measure: coins)*.
+
+**Few large exams beat many small ones.** This is the share of exams that recognise a policy that really is better
+than the fixed rule, at the third look *(measure: exam)*. The fast policy learns quickly and gets 192 windows every 20
+steps. The language model learns slowly, and every look raises its bar, so it gets 384 windows every 40 steps. That
+costs the same and sees more.
+
+| Right strategy in  | True gain | 48 windows | 96 windows | 192 windows | 384 windows |
+| ------------------ | --------- | ---------- | ---------- | ----------- | ----------- |
+| 60% of the windows | +0.053    | 7%         | 8%         | 15%         | 38%         |
+| 70% of the windows | +0.121    | 33%        | 55%        | 89%         | 100%        |
+| 80% of the windows | +0.171    | 65%        | 92%        | 100%        | 100%        |
+
+**Looking ahead has two ways in, so it has two tests.** The one in the gate finds a strategy that trades on a bar
+before it is known. For honest rules its score has mean 0 and spread 1, and leaves the allowed range in 0.1% of the
+cases *(measure: leak)*. It would miss future prices in a prompt, because orders chosen with them do not fit the
+shuffled futures either. For that, a unit test changes every price after a decision and requires that all prompts up
+to it stay the same, letter by letter.
+
+## 6. Real prices
+
+    | train ............................ | one week | judged, 90 days |
+    | train ..................................................... | one week | judged, 90 days |
+
+Hourly prices of five coins from Binance's public archive. Time only moves forward, the week between the two
+parts is left out, and judged windows never overlap. Judged days must start after the release of the model.
+The configuration is refused otherwise. A promotion moves on to the next 90 days, and the run ends when there
+is no unseen data left.
+
+## 7. On a laptop
+
+- **Memory.** On a Mac the GPU shares its memory with everything else. A job that claims too much does not fail,
+  the computer does. Each run has a budget of 4 GB, refuses to start without room for it, and stops with its
+  checkpoints kept when memory runs out. Swap needs room on the disk, so the disk counts too: a run waits ten
+  minutes for space before it gives up.
+- **Prompts are read once.** All answers to one window share its prompt, in sampling and in training. Gradients
+  flow back through the shared part, so the result is the same.
+- **Precision.** In 16 bits a logit near 25 is only known to the nearest 0.125. Logits are computed in 32 bits,
+  and the page shows the remaining difference between sampler and trainer.
+- **Contexts only grow.** The conversation is never rendered again between turns. That would re-tokenise the
+  model's own words, sometimes differently, and train on tokens it never produced.
+
+## 8. The seam
+
+The pipeline only calls `sample`, `forward_backward`, `optim_step`, `save` and a few helpers
+([policy/base.py](../src/reflexive/policy/base.py)). These are the primitives of the
+[Tinker API](https://tinker-docs.thinkingmachines.ai/). Three policies implement them: the language model on this
+Mac, a hosted model on GPUs, and five softmax heads that run the whole loop in seconds. The last one is also the
+classical baseline. On tasks this small it is a serious competitor.
+
+What differs behind the seam: a hosted service keeps its weights to itself. So the page shows one storey for the
+whole model, and exams grade the newest weights instead of an average.
