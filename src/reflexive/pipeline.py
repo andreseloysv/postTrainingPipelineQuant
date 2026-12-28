@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import threading
 import time
 from contextlib import contextmanager
@@ -56,13 +55,6 @@ def make_forge(config: Config, params: MarketParams) -> Forge:
     raise ValueError(f"unknown market source {config.market.source!r}; use arena or real")
 
 
-def fingerprint(tasks: list[Task]) -> str:
-    """Identifies an exam by the prices of its first moment. The same days seen through more or fewer
-    windows are still the same days, so no change of settings resets their look count."""
-    first = [task.futures.tobytes() for task in tasks if task.cluster == tasks[0].cluster]
-    return hashlib.sha256(b"".join(first)).hexdigest()[:16]
-
-
 class Pipeline:
     """One run. Setting `stop` from another thread ends it after the current step."""
 
@@ -72,7 +64,6 @@ class Pipeline:
         self.base = self.params = MarketParams(edges=config.market.edges)
         self.run_id = store.start_run(config.name, config.to_dict(), config.digest())
         self.step = 0
-        self._kl = 0.0
         self._warm = None  # the undecided policy that drifting is measured from
         self._average = None  # the policy in training, averaged over its recent steps
         self._averaged = 0  # how many steps are in that average
@@ -217,7 +208,8 @@ class Pipeline:
         with self._stage("verify"):
             verdicts = [[judge(episode, self.config) for episode in group] for group in groups]
             rewards = np.array([[v.reward for v in row] for row in verdicts])
-            penalty = rl.kl_weight * self._drift(groups)
+            drift, kl = self._drift(groups)
+            penalty = rl.kl_weight * drift
             value = rewards - penalty
             credit = advantages(value, rl.advantage, rl.kl_weight)
             finished = np.mean([episode.order is not None for group in groups for episode in group])
@@ -265,15 +257,16 @@ class Pipeline:
                 finished=finished,
                 backtests=np.mean([episode.backtests for group in groups for episode in group]),
                 luck=luck_share(rewards),
-                kl=self._kl,
+                kl=kl,
                 groups_used=int(keep.sum()),
                 layers=self.policy.layer_activity(),
                 rollout_seconds=rollout_seconds,
                 train_seconds=time.perf_counter() - began,
             )
 
-    def _drift(self, groups: list[list[Episode]]) -> np.ndarray:
-        """How many nats likelier the policy was to write each episode than the warm start is."""
+    def _drift(self, groups: list[list[Episode]]) -> tuple[np.ndarray, float]:
+        """How many nats likelier the policy was to write each episode than the warm start is, and the
+        mean per reply."""
         turns = [(i, j, turn) for i, group in enumerate(groups) for j, e in enumerate(group) for turn in e.turns]
         with self._acting_as(self._warm):
             start = self.policy.logprobs(
@@ -282,8 +275,7 @@ class Pipeline:
         drift = np.zeros((len(groups), len(groups[0])))
         for (i, j, turn), before in zip(turns, start, strict=True):
             drift[i, j] += sum(turn.completion.logprobs) - sum(before)
-        self._kl = float(drift.sum() / len(turns))
-        return drift
+        return drift, float(drift.sum() / len(turns))
 
     def _live_text(self, tasks: list[Task]):
         index = {task.id: i for i, task in enumerate(tasks)}
@@ -322,9 +314,11 @@ class Pipeline:
     def _gate(self) -> None:
         with self._stage("gate"):
             report = evaluate(self.policy, self.held_out, self.config, seed=self.step)
-            held_out = fingerprint(self.held_out)
-            looks = self.store.look(self.run_id, held_out, self.step, report.score, report.sharpe)
-            decision = decide(report, self.champion_rewards, self.marks.fixed_rewards, looks, self._kl, self.config.eval)
+            # The exam's own answers: training batches come from newer weights than the average examined here.
+            _, drift = self._drift([[episode] for episode in report.episodes])
+            exam = self.forge.exam(self.held_out)
+            looks = self.store.look(self.run_id, exam, self.step, report.score, report.sharpe)
+            decision = decide(report, self.champion_rewards, self.marks.fixed_rewards, looks, drift, self.config.eval)
             self._report("checkpoint", report, looks=looks)
             self._emit("gate", **decision.to_dict())
         if decision.passed:

@@ -317,7 +317,7 @@ const views = {
       small("finished", "Finished orders", "Share of answers that end in a valid order with is_done.", percent),
       small("entropy", "Entropy", "How undecided the policy still is, in nats per token."),
       small("kl", "Drift", "How far its answers have moved from the warm start, in nats per answer."),
-      small("luck", "Luck", "Share of the reward that came with the window, not with the decision. Comparing within a window removes it.", percent),
+      small("luck", "Luck", "How much of the difference between rewards comes from the windows, not from the decisions. Comparing within a window removes it.", percent),
       small("grad_norm", "Gradient norm", "Size of one update before it is clipped."),
     ];
     const steps = part({ class: "scroll" });
@@ -366,6 +366,7 @@ const views = {
     const curve = rewardCurve(ctx, 300);
     const heading = h("h3");
     const checks = part();
+    const first = quiet("Until the first promotion the champion is the policy that training started from. It is easy to beat, so the fixed rule is the bar that counts.");
     const history = part({ class: "scroll" });
     return {
       title: "Promotion gate",
@@ -373,7 +374,7 @@ const views = {
       missing: ({ gate }) => !gate && "The first exam has not been taken yet.",
       body: [
         section("main", "Exams against what the market allows", curve.nodes),
-        h("section", { class: "side" }, heading, checks.node),
+        h("section", { class: "side" }, heading, checks.node, first),
         section(null, "All exams of this run", history.node),
       ],
       update(state) {
@@ -382,6 +383,7 @@ const views = {
         heading.textContent = gate.passed ? `Promoted at step ${gate.step}` : `Not promoted at step ${gate.step}`;
         checks.show([gate], () => h("ul", { class: "checks" }, gate.checks.map(({ name, says, passed }) =>
           h("li", null, verdict(passed), h("div", null, capital(name), h("span", null, minus(says)))))));
+        first.hidden = gates.slice(0, -1).some((g) => g.passed);
         const exams = evals.filter((e) => e.label === "checkpoint");
         history.show([gates.length], () => table(
           ["Step", "Reward", "Looks", ...gate.checks.map((c) => c.name), "Result"],

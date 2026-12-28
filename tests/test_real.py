@@ -10,7 +10,7 @@ from reflexive.env.harness import describe
 from reflexive.market import real
 from reflexive.market.arena import HISTORY, HORIZON
 from reflexive.market.real import EndOfHistory, History, RealForge, download, load_history
-from reflexive.pipeline import Pipeline, fingerprint
+from reflexive.pipeline import Pipeline
 from reflexive.store import Store
 
 MARKET = Market(source="real", symbols=("AAA", "BBB"), start="2024-01-01", judge_from="2024-06-01", fold_days=60)
@@ -52,10 +52,17 @@ def test_judged_futures_never_overlap_and_coins_share_their_hour(history):
     assert len(tasks) == 2 * len(hours)
 
 
-def test_the_same_days_are_the_same_exam_however_many_windows_are_asked(history):
-    first, second = (RealForge(CONFIG, fold, history) for fold in (0, 1))
-    assert fingerprint(first.held_out(20)) == fingerprint(first.held_out(60))
-    assert fingerprint(first.held_out(20)) != fingerprint(second.held_out(20))
+def test_used_days_stay_used_when_the_borders_move(history):
+    store = Store(":memory:")
+
+    def look(score, n=20, fold=0, **changes):
+        forge = RealForge(replace(CONFIG, market=replace(MARKET, **changes)), fold, history)
+        return store.look(1, forge.exam(forge.held_out(n)), 1, score, 0.0)
+
+    assert look(0.1) == 1
+    assert look(0.2, n=60) == 2, "more windows from the same days"
+    assert look(0.3, judge_from="2024-06-02") == 3, "59 of the 60 days have been used"
+    assert look(0.4, fold=1) == 2, "its first day was the last one of the moved exam"
 
 
 def test_a_task_holds_the_prices_around_its_hour(history):

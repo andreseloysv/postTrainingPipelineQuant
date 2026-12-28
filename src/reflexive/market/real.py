@@ -144,6 +144,10 @@ class RealForge:
         coins, times = (a.ravel() for a in np.meshgrid(np.arange(len(self.history.symbols)), times))
         return self._tasks(coins, times, np.zeros(len(times), bool))
 
+    def exam(self, held_out: list[Task]) -> list[str]:
+        """All judged days. Other borders, coins or numbers of windows do not make a used day new."""
+        return [f"{self.history.when(hour):%Y-%m-%d}" for hour in range(*self.judged, 24)]
+
     def _tasks(self, coins: np.ndarray, times: np.ndarray, lost_rule: np.ndarray) -> list[Task]:
         past, volume = self._past(coins, times)
         seen = snapshot(past, volume)

@@ -94,16 +94,18 @@ class Store:
         for listener in list(self._listeners):
             listener(event)
 
-    def look(self, run: int, held_out: str, step: int, score: float, sharpe: float) -> int:
+    def look(self, run: int, held_out: list[str], step: int, score: float, sharpe: float) -> int:
         """Record one use of a held-out set and return how many different results it has given so far.
+        A set is named by its parts, for example its days, and the part that was used most often counts.
         An exact repeat of an earlier run teaches nothing new, so it does not count again."""
+        now = time.time()
         with self._lock, self._db:
-            self._db.execute(
-                "insert into looks values (?, ?, ?, ?, ?, ?)", (run, held_out, step, score, sharpe, time.time())
+            self._db.executemany(
+                "insert into looks values (?, ?, ?, ?, ?, ?)",
+                [(run, part, step, score, sharpe, now) for part in held_out],
             )
-            return self._db.execute(
-                "select count(distinct score) from looks where held_out = ?", (held_out,)
-            ).fetchone()[0]
+            count = "select count(distinct score) from looks where held_out = ?"
+            return max(self._db.execute(count, (part,)).fetchone()[0] for part in held_out)
 
     def checkpoint(self, run: int, generation: int, step: int, path: Path, score: float) -> None:
         parent = generation - 1 if generation > 1 else None

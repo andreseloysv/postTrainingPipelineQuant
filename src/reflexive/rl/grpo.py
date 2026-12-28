@@ -1,8 +1,8 @@
 """Group-relative policy optimisation, the parts that are pure arithmetic.
 
-Why GRPO suits markets: every answer in a group trades the *same* window. The market's own move is
-common to all of them and cancels when the group mean is subtracted. What remains is decision
-quality. Without that, most of the reward's variance would be luck (see `luck_share`).
+Why GRPO suits markets: every answer in a group trades the *same* window. What the window did to
+all of them cancels when the group mean is subtracted. What remains is decision quality.
+`luck_share` measures how much that removes.
 """
 
 from __future__ import annotations
@@ -52,11 +52,15 @@ def informative(rewards: np.ndarray, tolerance: float = 1e-6) -> np.ndarray:
 
 
 def luck_share(rewards: np.ndarray) -> float:
-    """Share of reward variance explained by which window was drawn rather than what was decided.
-    It is exactly the noise the group baseline removes."""
+    """Share of reward variance that comes with the window and not with the decision: the intraclass
+    correlation of a one-way layout. The plain ratio var(window means) / var(all) would say 1/n for n
+    answers per window even if windows made no difference, because a mean of n answers is noisy itself."""
     r = np.asarray(rewards, float)
-    total = r.var()
-    return float(r.mean(axis=1).var() / total) if total > 0 else 0.0
+    n = r.shape[1]
+    if min(r.shape) < 2 or r.var() == 0:
+        return 0.0
+    between, within = n * r.mean(axis=1).var(ddof=1), r.var(axis=1, ddof=1).mean()
+    return float(max(0.0, (between - within) / (between + (n - 1) * within)))
 
 
 def ppo_token_loss(

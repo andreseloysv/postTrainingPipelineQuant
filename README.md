@@ -84,8 +84,8 @@ market that it never trained on.
 
 At step 60 it picked the right strategy in 136 of 192 windows, although nobody ever tells it the state of a window. Its
 promotion changed the market and took that lead away. After 180 more steps it earned twice as much as the fixed rule
-again, but the gate did not promote it a second time: the lower bound of its lead was just below zero. The model is
-quick to learn which strategy fits, and slow to learn lookback and size.
+again, but the gate did not promote it a second time. After nine looks at the same exam, neither its lead nor its
+profit was certain enough. The model is quick to learn which strategy fits, and slow to learn lookback and size.
 
 **The loop, several times.** The fast policy is promoted three times in 240 steps. Its first champion is kept as it was:
 

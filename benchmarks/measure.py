@@ -9,6 +9,7 @@ uv run python benchmarks/measure.py leak      whether the test for looking ahead
 uv run python benchmarks/measure.py credit    which strategies survive until windows can be told apart
 uv run python benchmarks/measure.py signal    how clearly the answers of the language model say what is better
 uv run python benchmarks/measure.py drift     what the charge for drifting does
+uv run python benchmarks/measure.py regrade   whether the current gate would decide the recorded exams differently
 """
 
 from __future__ import annotations
@@ -17,10 +18,12 @@ import gzip
 import json
 import sys
 import tempfile
+from collections.abc import Iterator
 from functools import cache
 from itertools import product
 from multiprocessing import Pool
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -28,6 +31,7 @@ from reflexive.config import RL, Config, Eval, Market
 from reflexive.env.harness import Episode, Order
 from reflexive.env.tasks import ArenaForge
 from reflexive.evals.evaluate import order_rewards, placebo, yardsticks
+from reflexive.evals.gate import decide
 from reflexive.evals.stats import deflated_sharpe, paired_gain, per_moment, sharpe
 from reflexive.market.arena import REGIMES, MarketParams
 from reflexive.market.execution import STRATEGIES
@@ -230,13 +234,18 @@ def credit(weight: float = 0.1) -> None:
         print(f"{name:26}" + "".join(f"{format(v, style):>11}" for v in values))
 
 
+def _recorded(names: str) -> Iterator[tuple[str, list[dict]]]:
+    for file in sorted((PAGE / "recorded").glob(f"{names}.json.gz")):
+        yield file.name.removesuffix(".json.gz"), json.loads(gzip.decompress(file.read_bytes()))["events"]
+
+
 def signal() -> None:
     """Every answer of the recorded language model, credited in two ways. How many standard errors lie
     between the right strategy and the others, and between the best and the worst lookback for it? Which
     lookback is the best comes from the market itself, not from these answers."""
     rows = []
-    for file in sorted((PAGE / "recorded").glob("qwen*.json.gz")):
-        for event in json.loads(gzip.decompress(file.read_bytes()))["events"]:
+    for _, events in _recorded("qwen*"):
+        for event in events:
             if event["type"] == "tasks":
                 states = [REGIMES.index(task["regime"]) for task in event["tasks"]]
             if event["type"] == "episodes":
@@ -294,8 +303,39 @@ def drift(seeds: int = 3) -> None:
         print(f"{weight:<6}  {promoted:<10.1f}  {current:+.3f}    {frozen:+.3f}  {entropy:.2f}")
 
 
+def regrade() -> None:
+    """Some recordings are older than some rules of the gate. The rewards of every exam are recorded, so the
+    current gate can judge them again. The drift is the one from the recording."""
+    for name, events in _recorded("*"):
+        passed = []
+        for event in events:
+            if event["type"] == "market":
+                windows = event["windows"]
+                # "BTC, 01 Jun 2025 00:00 UTC": coins of the same hour are one observation
+                moments = np.array([label.partition(", ")[2] or str(i) for i, label in enumerate(windows["label"])])
+            elif event["type"] == "eval" and event["label"] == "checkpoint":
+                exam = event
+            elif event["type"] == "eval":
+                champion = np.array(event["rewards"])
+            elif event["type"] == "gate":
+                recorded = {check["name"]: check["value"] for check in event["checks"]}
+                report = SimpleNamespace(
+                    rewards=np.array(exam["rewards"]),
+                    clusters=moments,
+                    placebo_z=recorded["cannot see the future"],
+                    finished=exam["finished"],
+                    finished_compacted=exam["finished_compacted"],
+                )
+                drifted = recorded["still speaks the same language"]
+                again = decide(report, champion, np.array(windows["fixed"]), exam["looks"], drifted, Eval())
+                passed.append((event["passed"], again.passed))
+        then, now = np.sum(passed, axis=0)
+        changed = sum(a != b for a, b in passed)
+        print(f"{name:16} {len(passed)} exams, {then} promoted then, {now} by the current gate, {changed} decisions differ")
+
+
 if __name__ == "__main__":
-    measurements = {f.__name__: f for f in (words, baseline, looks, coins, exam, leak, credit, signal, drift)}
+    measurements = {f.__name__: f for f in (words, baseline, looks, coins, exam, leak, credit, signal, drift, regrade)}
     if len(sys.argv) != 2 or sys.argv[1] not in measurements:
         sys.exit(__doc__)
     measurements[sys.argv[1]]()

@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from reflexive.config import Config
+from reflexive.config import Config, Eval
 from reflexive.env.harness import Episode, Order, describe
 from reflexive.env.tasks import ArenaForge
 from reflexive.evals import evaluate as evaluation
@@ -36,6 +36,16 @@ def test_what_the_model_reads_does_not_change_with_the_future():
     other = type(task)(**{**task.__dict__, "futures": task.futures * -3 + 1})
     assert describe(task) == describe(other)
     assert task.backtest(0, 24) == other.backtest(0, 24)
+
+
+def test_other_futures_for_the_same_windows_are_no_new_exam():
+    def exam(seed=0, tasks=8, futures=2):
+        forge = ArenaForge(Config(seed=seed, eval=Eval(tasks=tasks, futures=futures)), MarketParams())
+        return forge.exam(forge.held_out(tasks))
+
+    assert exam() == exam(futures=16)
+    assert exam() != exam(seed=1)
+    assert exam() != exam(tasks=12), "the arena draws all windows again"
 
 
 def _episodes(order: Order, n: int = 96):

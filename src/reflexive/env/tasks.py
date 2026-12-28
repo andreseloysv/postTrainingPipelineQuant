@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -46,6 +47,9 @@ class Forge(Protocol):
 
     def held_out(self, n: int) -> list[Task]: ...
 
+    def exam(self, held_out: list[Task]) -> list[str]:
+        """Names what these windows consist of, so that looks at them can be counted across runs."""
+
     def calendar(self) -> dict | None:
         """A year of daily prices for the interface, where there is a calendar."""
 
@@ -79,6 +83,10 @@ class ArenaForge:
         return self._tasks(
             self._stream(2), regimes, self.config.eval.futures, np.zeros(n, bool), f"g{self.generation}-held"
         )
+
+    def exam(self, held_out: list[Task]) -> list[str]:
+        """The windows as the policy sees them. Other futures for them do not make a new exam."""
+        return [hashlib.sha256(held_out[0].history.tobytes()).hexdigest()[:16]]
 
     def calendar(self) -> None:
         return None

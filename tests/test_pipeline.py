@@ -62,6 +62,23 @@ def test_exams_grade_an_average_and_training_goes_on_with_the_newest_weights(tmp
     assert 0 < np.linalg.norm(checkpoint - start) < np.linalg.norm(newest - start)
 
 
+def test_the_gate_measures_the_drift_of_the_policy_it_examines(tmp_path):
+    config = Config(rl=RL(average=0.9), eval=Eval(tasks=24, futures=1))
+    store = Store(tmp_path / "test.db")
+    pipeline = Pipeline(config, store, tmp_path)
+    pipeline._prepare()
+    pipeline._train_step()
+    near = pipeline.policy.get_state()
+    far = {**near, "w": {head: weights + 50 * np.eye(*weights.shape) for head, weights in near["w"].items()}}
+    for state in (near, far):
+        with pipeline._acting_as(state):
+            pipeline._gate()
+    drifts = [event["checks"][-1] for event in store.events(pipeline.run_id) if event["type"] == "gate"]
+    assert [check["name"] for check in drifts] == ["still speaks the same language"] * 2
+    assert drifts[0]["value"] < 0.5
+    assert drifts[1]["value"] > 3, "certain of one call, where the warm start gave each of 40 the same chance"
+
+
 def test_the_learning_rate_can_start_small(tmp_path, monkeypatch):
     rates, step = [], LinearPolicy.optim_step
     monkeypatch.setattr(LinearPolicy, "optim_step", lambda self, lr, norm: rates.append(lr) or step(self, lr, norm))
@@ -72,10 +89,11 @@ def test_the_learning_rate_can_start_small(tmp_path, monkeypatch):
 def test_every_look_at_the_same_held_out_set_is_counted_across_runs(tmp_path):
     store = Store(tmp_path / "looks.db")
     first, second = (store.start_run("a", {}, "same") for _ in range(2))
-    assert store.look(first, "same-g0", 10, 0.1, 0.2) == 1
-    assert store.look(second, "same-g0", 10, 0.3, 0.2) == 2
-    assert store.look(second, "same-g0", 10, 0.1, 0.2) == 2, "an exact repeat is not a new look"
-    assert store.look(second, "same-g1", 20, 0.1, 0.2) == 1
+    assert store.look(first, ["monday", "tuesday"], 10, 0.1, 0.2) == 1
+    assert store.look(second, ["tuesday"], 10, 0.3, 0.2) == 2
+    assert store.look(second, ["tuesday"], 10, 0.1, 0.2) == 2, "an exact repeat is not a new look"
+    assert store.look(second, ["wednesday"], 20, 0.1, 0.2) == 1
+    assert store.look(second, ["monday", "tuesday", "wednesday"], 30, 0.5, 0.2) == 3, "the most used part counts"
 
 
 def test_a_run_can_be_stopped_from_another_thread(tmp_path):

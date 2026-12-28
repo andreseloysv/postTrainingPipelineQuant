@@ -54,10 +54,10 @@ A trained one has it in its weights. The exam measures both cases.
 ## 4. Learning
 
 **Compared with the group, not with zero.** Every window is answered several times, and only the distance to the
-group's average trains the model (GRPO). What the market did to everybody cancels. With random decisions that is
-29% of the reward's variance in the arena and 42% on real prices *(measure: baseline)*, and it grows as the
-policy makes up its mind. The distance is not divided by the group's spread: a window where the choice hardly
-matters should teach little.
+group's average trains the model (GRPO). What the window did to everybody cancels. With random decisions that is
+5% of the reward's variance in the arena and 22% on real prices *(measure: baseline)*. It grows as the policy makes
+up its mind: from 13% in the first quarter of the run with seed 11 to 32% in the last. The distance is not divided by
+the group's spread: a window where the choice hardly matters should teach little.
 
 **A warm start without knowledge.** The untrained model finishes 1% of its orders, because it writes the call in
 another format. So it first sees well-formed calls whose every decision is drawn at random. Skill that shows up
@@ -135,13 +135,17 @@ A checkpoint becomes champion only if it passes all six checks:
 | not a lucky draw              | Deflated Sharpe ratio, charged for every look at the exam |
 | cannot see the future         | The same orders on futures with shuffled signs must earn nothing before costs |
 | finishes its orders           | At least 95%, also when the rule is missing from the context |
-| still speaks the same language | A limit on the total drift |
+| still speaks the same language | A limit on the drift from the warm start, measured on the exam's own answers |
+
+Until the first promotion the champion is the warm start. It leaves a third of its orders unfinished and is easy to
+beat, so the fixed rule is the bar that counts. On real prices the best fixed rule of the training years was to stay
+out. There, beating it means earning anything at all.
 
 **Every look is charged, across runs.** The best of 20 checkpoints without any skill passes a naive test in 67% of
 the cases, and in 0.7% once every look is charged. The two comparisons need the same charge: a policy exactly as
 good as the fixed rule, examined 12 times, would be promoted at some point in 14 to 39% of the runs. With the
-charge it is 5 to 7% *(measure: looks)*. The exam is identified by a hash of its prices, so changing a setting or
-starting again does not reset the count.
+charge it is 5 to 7% *(measure: looks)*. An exam is known by its windows in the arena and by its days on real
+prices. Starting again, moving the border by a day or adding a coin does not reset the count.
 
 **Five coins are not five observations.** Results of one order on five coins at the same hour have a
 correlation of 0.50. Counting each coin calls 17% of the policies without skill skilled, where 5% are allowed.
@@ -163,6 +167,10 @@ before it is known. For honest rules its score has mean 0 and spread 1, and leav
 cases *(measure: leak)*. It would miss future prices in a prompt, because orders chosen with them do not fit the
 shuffled futures either. For that, a unit test changes every price after a decision and requires that all prompts up
 to it stay the same, letter by letter.
+
+**One recording is older than some of these rules.** The run with seed 11 took exams on 192 windows every 20 steps, its
+comparisons were not charged for looks, and its drift came from the last training batch, not from the exam. The
+current gate, given the recorded rewards, decides every exam the same way *(measure: regrade)*.
 
 ## 6. Real prices
 

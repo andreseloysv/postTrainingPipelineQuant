@@ -72,6 +72,14 @@ def test_luck_share_is_the_variance_between_windows():
     assert luck_share(np.array([[0.0, 2.0], [0.0, 2.0]])) == pytest.approx(0.0)
 
 
+@pytest.mark.parametrize("answers", [4, 16])
+def test_luck_share_does_not_mistake_few_answers_for_luck(answers):
+    rng = np.random.default_rng(0)
+    decisions, windows = rng.normal(size=(4000, answers)), rng.normal(size=(4000, 1))
+    assert luck_share(decisions) < 0.02
+    assert luck_share(decisions * np.sqrt(3) + windows) == pytest.approx(0.25, abs=0.02)
+
+
 def test_clipping_stops_the_gradient_only_in_the_profitable_direction():
     good, bad = 1.0, -1.0
     ratio_up = np.log(1.5)
