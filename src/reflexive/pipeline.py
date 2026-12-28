@@ -1,0 +1,417 @@
+"""The loop: forge tasks, roll out, verify, train, gate, promote, and let the market adapt."""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+
+from reflexive.config import Config
+from reflexive.env.harness import COMPACTED, SYSTEM, Episode, Order, describe
+from reflexive.env.tasks import ArenaForge, Forge, Task
+from reflexive.evals.evaluate import Report, Yardsticks, evaluate, yardsticks
+from reflexive.evals.gate import decide
+from reflexive.market.arena import REGIMES, MarketParams, adapt
+from reflexive.market.execution import STRATEGIES
+from reflexive.market.real import EndOfHistory, RealForge
+from reflexive.policy.base import Datum, Loss, Policy
+from reflexive.rl.grpo import advantages, informative, luck_share
+from reflexive.rl.rollout import judge, run_episodes
+from reflexive.rl.warmup import demonstrations
+from reflexive.store import Store
+
+_YARDSTICK_WINDOWS = 320
+_TEXT_EVERY = 0.12  # seconds between live text updates
+# The page draws this much of a step. A batch for GPUs has far more, and storing all of it would
+# take gigabytes per run. Training and all averages use everything.
+_SHOWN_TASKS, _SHOWN_ANSWERS = 12, 8
+
+
+def make_policy(config: Config) -> Policy:
+    if config.backend == "linear":
+        from reflexive.policy.linear import LinearPolicy
+
+        return LinearPolicy(config.seed)
+    if config.backend == "mlx":
+        from reflexive.policy.mlx_policy import MLXPolicy
+
+        return MLXPolicy(config.model, config.seed)
+    if config.backend == "tinker":
+        from reflexive.policy.tinker_policy import TinkerPolicy
+
+        return TinkerPolicy(config.model, seed=config.seed)
+    raise ValueError(f"unknown backend {config.backend!r}; use linear, mlx or tinker")
+
+
+def make_forge(config: Config, params: MarketParams) -> Forge:
+    if config.market.source == "arena":
+        return ArenaForge(config, params)
+    if config.market.source == "real":
+        return RealForge(config, fold=params.generation)
+    raise ValueError(f"unknown market source {config.market.source!r}; use arena or real")
+
+
+def fingerprint(tasks: list[Task]) -> str:
+    """Identifies an exam by the prices of its first moment. The same days seen through more or fewer
+    windows are still the same days, so no change of settings resets their look count."""
+    first = [task.futures.tobytes() for task in tasks if task.cluster == tasks[0].cluster]
+    return hashlib.sha256(b"".join(first)).hexdigest()[:16]
+
+
+class Pipeline:
+    """One run. Setting `stop` from another thread ends it after the current step."""
+
+    def __init__(self, config: Config, store: Store, root: Path = Path("runs"), stop: threading.Event | None = None):
+        self.config, self.store, self.root = config, store, root
+        self.stop = stop or threading.Event()
+        self.base = self.params = MarketParams(edges=config.market.edges)
+        self.run_id = store.start_run(config.name, config.to_dict(), config.digest())
+        self.step = 0
+        self._kl = 0.0
+        self._warm = None  # the undecided policy that drifting is measured from
+        self._average = None  # the policy in training, averaged over its recent steps
+        self._averaged = 0  # how many steps are in that average
+        self._first_oracle: float | None = None
+        self._frozen = None  # the first champion, never trained again
+
+    # plumbing -------------------------------------------------------------------------------
+
+    def _emit(self, type_: str, keep: bool = True, **payload) -> None:
+        self.store.emit(self.run_id, type_, {"step": self.step, **payload}, keep)
+
+    @contextmanager
+    def _stage(self, name: str):
+        self._emit("stage", stage=name, on=True)
+        began = time.perf_counter()
+        yield
+        self._emit("stage", stage=name, on=False, seconds=time.perf_counter() - began)
+
+    @contextmanager
+    def _acting_as(self, state):
+        """Another policy takes over for a moment. The one in training is untouched."""
+        current = self.policy.get_state()
+        self.policy.set_state(state)
+        try:
+            yield
+        finally:
+            self.policy.set_state(current)
+
+    # the run --------------------------------------------------------------------------------
+
+    def run(self) -> str:
+        status = "failed"
+        try:
+            self._prepare()
+            status = "finished" if self._loop() else "stopped"
+        except Exception as error:
+            self._emit("failed", error=f"{type(error).__name__}: {error}")
+            raise
+        finally:
+            self.store.end_run(self.run_id, status)
+        self._emit("finished", status=status)
+        return status
+
+    def _prepare(self) -> None:
+        self._emit("loading", backend=self.config.backend, model=self.config.model.repo)
+        self.policy = make_policy(self.config)
+        self._emit(
+            "started",
+            name=self.config.name,
+            backend=self.config.backend,
+            model=self.policy.name,
+            language_model=self.policy.is_language_model,
+            config=self.config.to_dict(),
+            digest=self.config.digest(),
+            regimes=REGIMES if self.config.market.source == "arena" else None,
+            strategies=STRATEGIES,
+            prompts={"full": SYSTEM, "compacted": COMPACTED},
+        )
+        self._open_market()
+        if self.policy.is_language_model:
+            # The untouched model first: "before" needs a number, not an anecdote.
+            self._report("base model", evaluate(self.policy, self.held_out, self.config))
+            self._warm_start()
+        self._warm = self._average = self.policy.get_state()
+        # Sampled, not greedy: this policy is undecided on purpose, so its single most likely answer
+        # is an accident. One run "finished" 92% of its orders that way, the next one 0%.
+        report = evaluate(self.policy, self.held_out, self.config, temperature=self.config.rl.temperature)
+        self.champion_rewards = report.rewards
+        self._report("start", report)
+
+    def _open_market(self) -> None:
+        arena = self.config.market.source == "arena"
+        with self._stage("market"):
+            self.forge = make_forge(self.config, self.params)
+            self.held_out = self.forge.held_out(self.config.eval.tasks)
+            choose_on = self.forge.train(-1 % 2**31, _YARDSTICK_WINDOWS)
+            self.marks: Yardsticks = yardsticks(choose_on, self.held_out, self.config)
+            if self._first_oracle is None:
+                self._first_oracle = self.marks.oracle
+            self._emit(
+                "market",
+                generation=self.params.generation,
+                source=self.config.market.source,
+                edges=self.params.edges if arena else None,
+                traps=self.params.traps if arena else None,
+                fixed=self.marks.fixed,
+                fixed_order=_order(self.marks.fixed_order),
+                oracle=self.marks.oracle,
+                efficiency=1 - self.marks.oracle / self._first_oracle,
+                windows={
+                    "regime": [task.regime for task in self.held_out],
+                    "trap": [task.trap for task in self.held_out],
+                    "label": [task.label for task in self.held_out],
+                    "best": self.marks.best_rewards,
+                    "fixed": self.marks.fixed_rewards,
+                },
+                calendar=self.forge.calendar(),
+            )
+
+    def _warm_start(self) -> None:
+        settings = self.config.warmup
+        rng = np.random.default_rng([self.config.seed, 99])
+        with self._stage("warmup"):
+            tasks = self.forge.train(-2 % 2**31, settings.demos)
+            data = demonstrations(self.policy, tasks, self.config, rng)
+            size = settings.batch
+            batches = [data[i : i + size] for i in range(0, len(data), size)] * settings.epochs
+            for i, batch in enumerate(batches):
+                if self.stop.is_set():
+                    return
+                metrics = self.policy.forward_backward(batch, Loss(kind="sft"))
+                # The rate falls to zero. Otherwise the last few batches decide which strategy the
+                # policy starts out preferring.
+                self.policy.optim_step(settings.lr * (1 - i / len(batches)), self.config.rl.max_grad_norm)
+                self._emit("warmup", done=i + 1, total=len(batches), loss=metrics["loss"])
+
+    def _loop(self) -> bool:
+        for self.step in range(1, self.config.steps + 1):
+            if self.stop.is_set():
+                return False
+            self._train_step()
+            if self.step % self.config.eval.every == 0:
+                try:
+                    with self._acting_as(self._average):
+                        self._gate()
+                except EndOfHistory as end:
+                    self._emit("history_ends", says=str(end))
+                    return True
+        return True
+
+    # one step -------------------------------------------------------------------------------
+
+    def _train_step(self) -> None:
+        rl = self.config.rl
+        with self._stage("forge"):
+            tasks = self.forge.train(self.step, rl.tasks)
+            self._emit("tasks", tasks=[_task(task) for task in tasks[:_SHOWN_TASKS]])
+        with self._stage("rollout"):
+            began = time.perf_counter()
+            groups = run_episodes(self.policy, tasks, rl.samples, self.config, rl.temperature, self._live_text(tasks))
+            rollout_seconds = time.perf_counter() - began
+        with self._stage("verify"):
+            verdicts = [[judge(episode, self.config) for episode in group] for group in groups]
+            rewards = np.array([[v.reward for v in row] for row in verdicts])
+            penalty = rl.kl_weight * self._drift(groups)
+            value = rewards - penalty
+            credit = advantages(value, rl.advantage, rl.kl_weight)
+            finished = np.mean([episode.order is not None for group in groups for episode in group])
+            self._emit(
+                "episodes",
+                finished=finished,
+                groups=[
+                    {
+                        "task": task.id,
+                        "mean": value[i].mean(),
+                        "samples": [
+                            _sample(groups[i][j], verdicts[i][j], penalty[i, j], credit[i, j])
+                            for j in range(min(rl.samples, _SHOWN_ANSWERS))
+                        ],
+                    }
+                    for i, task in enumerate(tasks[:_SHOWN_TASKS])
+                ],
+            )
+        with self._stage("train"):
+            keep = informative(value)
+            data = [
+                Datum(turn.context, turn.completion.tokens, turn.completion.logprobs, float(credit[i, j]))
+                for i, group in enumerate(groups)
+                if keep[i]
+                for j, episode in enumerate(group)
+                for turn in episode.turns
+            ]
+            began = time.perf_counter()
+            metrics: dict[str, float] = {}
+            if data:
+                loss = Loss("ppo", rl.clip_low, rl.clip_high)
+                rate = rl.lr * min(1.0, self.step / max(rl.ramp, 1))
+                for _ in range(rl.epochs):
+                    metrics = self.policy.forward_backward(data, loss)
+                    metrics |= self.policy.optim_step(rate, rl.max_grad_norm)
+                # A young average looks back over a quarter of its steps. More would drag along the warm
+                # start or the market before the last promotion, less would not cover a swing of the policy.
+                self._averaged += 1
+                past = min(rl.average, self._averaged / (3 + self._averaged))
+                self._average = self.policy.average(self._average, past)
+            self._emit(
+                "train",
+                **metrics,
+                reward=rewards.mean(),
+                finished=finished,
+                backtests=np.mean([episode.backtests for group in groups for episode in group]),
+                luck=luck_share(rewards),
+                kl=self._kl,
+                groups_used=int(keep.sum()),
+                layers=self.policy.layer_activity(),
+                rollout_seconds=rollout_seconds,
+                train_seconds=time.perf_counter() - began,
+            )
+
+    def _drift(self, groups: list[list[Episode]]) -> np.ndarray:
+        """How many nats likelier the policy was to write each episode than the warm start is."""
+        turns = [(i, j, turn) for i, group in enumerate(groups) for j, e in enumerate(group) for turn in e.turns]
+        with self._acting_as(self._warm):
+            start = self.policy.logprobs(
+                [Datum(t.context, t.completion.tokens, t.completion.logprobs, 0.0) for *_, t in turns]
+            )
+        drift = np.zeros((len(groups), len(groups[0])))
+        for (i, j, turn), before in zip(turns, start, strict=True):
+            drift[i, j] += sum(turn.completion.logprobs) - sum(before)
+        self._kl = float(drift.sum() / len(turns))
+        return drift
+
+    def _live_text(self, tasks: list[Task]):
+        index = {task.id: i for i, task in enumerate(tasks)}
+        last: dict[tuple[int, int], float] = {}
+
+        def on_turn(episode: Episode, text: str, finished: bool) -> None:
+            key, now = (index[episode.task.id], episode.sample), time.perf_counter()
+            if key[0] >= _SHOWN_TASKS or key[1] >= _SHOWN_ANSWERS:
+                return
+            if finished or now - last.get(key, 0.0) >= _TEXT_EVERY:
+                last[key] = now
+                self._emit(
+                    "text", keep=False, task=key[0], sample=key[1], turn=len(episode.turns), text=text, finished=finished
+                )
+
+        return on_turn
+
+    # evaluation and promotion ---------------------------------------------------------------
+
+    def _report(self, label: str, report: Report, **more) -> None:
+        self._emit(
+            "eval",
+            label=label,
+            generation=self.params.generation,
+            score=report.score,
+            sharpe=report.sharpe,
+            finished=report.finished,
+            finished_compacted=report.finished_compacted,
+            matrix=report.matrix,
+            backtests=report.backtests,
+            rewards=report.rewards,
+            choices=report.choices,
+            **more,
+        )
+
+    def _gate(self) -> None:
+        with self._stage("gate"):
+            report = evaluate(self.policy, self.held_out, self.config, seed=self.step)
+            held_out = fingerprint(self.held_out)
+            looks = self.store.look(self.run_id, held_out, self.step, report.score, report.sharpe)
+            decision = decide(report, self.champion_rewards, self.marks.fixed_rewards, looks, self._kl, self.config.eval)
+            self._report("checkpoint", report, looks=looks)
+            self._emit("gate", **decision.to_dict())
+        if decision.passed:
+            self._promote(report)
+
+    def _promote(self, report: Report) -> None:
+        with self._stage("league"):
+            generation = self.params.generation + 1
+            path = self.root / f"run-{self.run_id:04d}" / f"gen-{generation}"
+            self.policy.save(path)
+            self.store.checkpoint(self.run_id, generation, self.step, path, report.score)
+            self._averaged = 0
+            harvested = self._harvested(report)
+            before, m = self.params, self.config.market
+            if harvested is None:  # a real market moves on by itself: the next fold
+                self.params = replace(before, generation=generation)
+            else:
+                self.params = adapt(before, self.base, harvested, m.decay, m.trap_gain, m.recovery)
+            self._emit(
+                "promoted",
+                generation=generation,
+                score=report.score,
+                harvested=harvested,
+                edges_before=before.edges if harvested is not None else None,
+                edges_after=self.params.edges if harvested is not None else None,
+                traps_after=self.params.traps if harvested is not None else None,
+                checkpoint=str(path.relative_to(self.root)),  # recordings get published
+            )
+        self._open_market()
+        after = evaluate(self.policy, self.held_out, self.config)
+        self.champion_rewards = after.rewards
+        self._report("after adaptation", after, before=report.score)
+        self._compare_with_frozen(after)
+
+    def _compare_with_frozen(self, current: Report) -> None:
+        """The first champion, left as it was, against the one that kept learning, today."""
+        if self._frozen is None:
+            self._frozen = self.policy.get_state()
+        with self._acting_as(self._frozen):
+            frozen = evaluate(self.policy, self.held_out, self.config)
+        self._emit("league", generation=self.params.generation, current=current.score, frozen=frozen.score)
+
+    def _harvested(self, report: Report) -> np.ndarray | None:
+        """Share of each regime's available reward that the new champion captures."""
+        best = self.marks.best_rewards
+        if best is None:
+            return None
+        regimes = np.array([task.regime for task in self.held_out])
+        share = [report.rewards[regimes == k].mean() / max(best[regimes == k].mean(), 1e-6) for k in range(3)]
+        return np.clip(share, 0, 1)
+
+
+# what the interface needs to draw -----------------------------------------------------------
+
+
+def _order(order: Order | None) -> dict | None:
+    if order is None:
+        return None
+    return {"strategy": STRATEGIES[order.strategy], "lookback": order.lookback, "size": order.size}
+
+
+def _task(task: Task) -> dict:
+    """Prices in percent, one point per two bars: the last 96 bars and the 24 that follow."""
+    price = np.concatenate([task.history[-96:], task.futures[0]]).cumsum() * 100
+    price -= price[95]
+    return {
+        "id": task.id,
+        "label": task.label,
+        "regime": None if task.regime is None else REGIMES[task.regime],
+        "trap": task.trap,
+        "compacted": task.compacted,
+        "prompt": describe(task),
+        "path": np.round(price[1:96:2], 2),
+        "ahead": np.round(price[97::2], 2),
+    }
+
+
+def _sample(episode: Episode, verdict, penalty: float, credit: float) -> dict:
+    return {
+        "turns": [{"text": turn.text, "reply": turn.reply} for turn in episode.turns],
+        "order": _order(episode.order),
+        "failure": episode.failure,
+        "reward": verdict.reward,
+        "penalty": penalty,
+        "advantage": credit,
+        "gross": verdict.gross,
+        "cost": verdict.cost,
+        "risk": verdict.risk,
+        "research": verdict.research,
+    }

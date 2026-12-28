@@ -1,0 +1,29 @@
+name = "Qwen3 0.6B, arena"
+says = "A real language model on this Mac: 4-bit weights, LoRA adapters, about 4 GB of memory. The whole run takes about two and a half hours."
+backend = "mlx"
+seed = 12
+steps = 360
+
+[market]
+futures = 64
+
+[harness]
+max_turns = 2
+
+[rl]
+tasks = 12
+samples = 6
+lr = 2e-4
+ramp = 20
+advantage = "softmax"
+kl_weight = 0.1
+average = 0.9
+
+[warmup]
+demos = 256
+
+# Every look at an exam raises the bar, so a slow learner gets a few large ones.
+[eval]
+every = 40
+tasks = 384
+futures = 16

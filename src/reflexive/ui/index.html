@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reflexive, post-training against a market that adapts</title>
+    <meta
+      name="description"
+      content="Watch a language model learn to trade: tasks, answers, rewards, promotion gates and a market that gets harder every time it is beaten."
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050506" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="vendor/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="style.css" />
+    <script type="importmap">
+      { "imports": { "three": "./vendor/three.js" } }
+    </script>
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="#overview" aria-label="Reflexive, overview">
+        <img src="icon.svg" alt="" width="22" height="22" />
+        <span>Reflexive</span>
+      </a>
+      <label class="field">
+        <span class="hidden">Run</span>
+        <select id="run" name="run"></select>
+      </label>
+      <nav class="tabs" role="tablist" aria-label="Stations" id="tabs"></nav>
+      <div class="actions">
+        <button type="button" class="button" id="tour-open">Guided tour</button>
+        <button type="button" class="button primary" id="new-run" aria-expanded="false" aria-controls="launcher" hidden>
+          New run
+        </button>
+      </div>
+      <form class="launcher" id="launcher" hidden aria-label="Start a run"></form>
+    </header>
+
+    <main id="main">
+      <div class="page" id="page" role="tabpanel">
+        <p class="notice" id="notice" role="status">Loading the recorded run</p>
+        <section class="tour" id="tour" aria-label="Guided tour" hidden></section>
+        <header class="head" id="head"></header>
+        <section class="figure3d" id="figure" aria-label="The training loop in 3D" hidden>
+          <canvas id="canvas" aria-hidden="true"></canvas>
+          <div class="tags" id="tags"></div>
+          <div class="tip" id="tip" role="status" hidden></div>
+        </section>
+        <div class="body" id="body"></div>
+      </div>
+    </main>
+
+    <footer class="player" id="player" aria-label="Playback"></footer>
+
+    <noscript>
+      <p class="notice">This page draws a recorded training run with JavaScript. Please allow scripts to see it.</p>
+    </noscript>
+  </body>
+</html>

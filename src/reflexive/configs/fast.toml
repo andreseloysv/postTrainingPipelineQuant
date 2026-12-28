@@ -1,0 +1,11 @@
+name = "Fast policy, arena"
+says = "The whole loop in about ten seconds. Five small softmax heads instead of a language model, everything else is the same code."
+backend = "linear"
+steps = 240
+
+[rl]
+lr = 0.04
+kl_weight = 0.02
+
+[eval]
+every = 20

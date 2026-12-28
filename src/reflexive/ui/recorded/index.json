@@ -1,0 +1,5 @@
+[
+  { "file": "qwen3-seed-11.json.gz", "name": "Qwen3 0.6B, seed 11" },
+  { "file": "fast.json.gz", "name": "Fast policy, arena" },
+  { "file": "real.json.gz", "name": "Fast policy, real prices" }
+]

@@ -1,0 +1,27 @@
+name = "Qwen3.5 4B on GPUs, real prices"
+says = "The same pipeline against a hosted training service that speaks the Tinker API."
+backend = "tinker"
+steps = 400
+
+[model]
+repo = "Qwen/Qwen3.5-4B"
+released = "2026-03-02"
+rank = 32
+
+[market]
+source = "real"
+judge_from = "2026-04-01"
+futures = 1
+
+[rl]
+tasks = 32
+samples = 16
+lr = 1e-4
+kl_weight = 0.05
+
+[warmup]
+demos = 512
+
+[eval]
+every = 40
+tasks = 450
