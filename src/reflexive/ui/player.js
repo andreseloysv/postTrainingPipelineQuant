@@ -14,7 +14,8 @@ const HOLD = {
   league: 1300,
 };
 const WRITING = 2600; // recorded answers are typed out again
-export const SPEEDS = [1, 4, 16, 64];
+export const SPEEDS = [1, 2, 4, 8, 16, 32, 64];
+const LATE = 250; // Timers come late, and the player catches up with that much. A hidden tab is later still.
 
 /** Plays events like a video: there is a buffer, a playhead, a speed, and "live" follows the newest event. */
 export class Player {
@@ -22,7 +23,7 @@ export class Player {
     Object.assign(this, { onEvent, onJump, onChange });
     this.speed = 1;
     this.events = [];
-    this.cursor = this.wait = 0;
+    this.cursor = this.wait = this.due = 0;
     this.state = empty();
     this.playing = true;
     this.live = false;
@@ -55,14 +56,16 @@ export class Player {
 
   schedule() {
     if (this.timer || !this.playing || this.cursor >= this.events.length) return;
+    const now = performance.now();
     const behind = this.live ? this.events.length - this.cursor : 0;
+    // The clock goes on from when the last event was due, not from when its timer rang: 64 times is 64 times.
     // A live view that falls behind by more than about a step catches up at once.
-    const wait = behind > 24 ? 0 : this.wait / this.speed;
+    this.due = behind > 24 ? now : Math.max(this.due, now - LATE) + this.wait / this.speed;
     this.timer = setTimeout(() => {
       this.timer = null;
       this.next();
       this.schedule();
-    }, wait);
+    }, this.due - now);
   }
 
   next() {
@@ -107,6 +110,7 @@ export class Player {
     clearTimeout(this.timer);
     this.timer = null;
     this.wait = 0;
+    this.due = performance.now();
     this.cursor = Math.max(0, Math.min(cursor, this.events.length));
     this.state = this.cursor ? stateAt(this.events, this.cursor) : empty();
     this.onJump(this.state);
@@ -126,6 +130,7 @@ export class Player {
     if (playing && this.cursor >= this.events.length && !this.live) return this.seek(0);
     clearTimeout(this.timer);
     this.timer = null;
+    this.due = performance.now();
     this.onChange();
     this.schedule();
   }

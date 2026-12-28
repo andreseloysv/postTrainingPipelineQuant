@@ -62,7 +62,7 @@ function look(key, { remember = true } = {}) {
 function saveUrl() {
   const url = new URL(location.href);
   url.searchParams.set("run", runId ?? "");
-  for (const once of ["step", "window", "tour"]) url.searchParams.delete(once);
+  for (const once of ["step", "window", "tour", "speed"]) url.searchParams.delete(once);
   url.hash = station;
   try {
     history.replaceState(null, "", url);
@@ -120,14 +120,14 @@ const icon = (path) => `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${p
 const PLAY = icon("M4 2.5v11l9-5.5z");
 const PAUSE = icon("M4 2.5h3v11H4zM9 2.5h3v11H9z");
 const playButton = h("button", { type: "button", class: "button icon", "aria-keyshortcuts": "Space", onclick: () => player.toggle() });
-const speedButton = h("button", { type: "button", class: "button speed", title: "Playback speed", onclick: () => {
-  player.speed = SPEEDS[(SPEEDS.indexOf(player.speed) + 1) % SPEEDS.length];
+const speedChoice = h("select", { "aria-label": "Playback speed", onchange: () => {
+  player.speed = Number(speedChoice.value);
   refresh();
-} });
+} }, SPEEDS.map((speed) => h("option", { value: speed }, `${speed}×`)));
 const liveButton = h("button", { type: "button", class: "button", hidden: true, onclick: () => player.goLive() }, "Go live");
 const stripRoot = h("div", { class: "strip", role: "slider", tabindex: 0, "aria-label": "Training step", "aria-valuemin": 0 }, h("canvas"));
 const output = h("output");
-$("player").append(h("div", { class: "group" }, playButton, speedButton, liveButton), stripRoot, output);
+$("player").append(h("div", { class: "group" }, playButton, h("label", { class: "field speed", title: "Playback speed" }, speedChoice), liveButton), stripRoot, output);
 const strip = new Strip(stripRoot, { onSeek: (step) => player.seekStep(step) });
 const tour = new Tour($("tour"), { player, look });
 
@@ -154,8 +154,7 @@ function draw() {
   const paused = !player.playing || (player.atEnd && !player.live);
   playButton.innerHTML = paused ? PLAY : PAUSE;
   playButton.setAttribute("aria-label", paused ? "Play" : "Pause");
-  speedButton.textContent = `${player.speed}×`;
-  speedButton.setAttribute("aria-label", `Speed ${player.speed} times`);
+  if (Number(speedChoice.value) !== player.speed) speedChoice.value = player.speed;
   liveButton.hidden = !unfollow || player.live;
   const now = state.market ? era(state.market.generation, state.market.calendar) : "";
   output.replaceChildren(h("b", null, `Step ${state.step} of ${strip.steps}`), now);
@@ -292,6 +291,10 @@ try {
   if (params.has("step")) {
     player.toggle(false); // a link to a moment shows that moment
     player.seekStep(Number(params.get("step")));
+  }
+  if (SPEEDS.includes(Number(params.get("speed")))) {
+    player.speed = Number(params.get("speed")); // a link with a speed plays the whole run
+    player.seek(0);
   }
   if (params.has("tour")) tour.start();
 } catch (error) {

@@ -314,7 +314,12 @@ main {
   font-weight: 500;
 }
 .speed {
-  min-width: 52px;
+  flex: none;
+  width: 88px;
+}
+.speed select {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
 }
 
 /* tour ------------------------------------------------------------------------------------- */

@@ -128,7 +128,10 @@ def result(run: Run, k: int) -> str:
     rows = [[name, signed(exam["score"]), right_strategy(exam)] for name, exam in moments]
     return f"""<article class="run">
       <h3>{escape(run.name)}</h3>
-      <p class="quiet">{run.steps} steps in {run.minutes} minutes, {len(last['rewards'])} unseen windows per market</p>
+      <p class="quiet">
+        {run.steps} steps in {run.minutes} minutes, {len(last['rewards'])} unseen windows per market.
+        <a href="replay/?run={run.file}&amp;speed=64">Watch it in under a minute</a>
+      </p>
       <div class="chart-slot" data-chart="curve" data-run="{k}"></div>
       {table(["Exam", "Reward", "Right strategy"], rows)}
     </article>"""
