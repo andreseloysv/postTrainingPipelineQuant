@@ -126,7 +126,7 @@ export class LineChart extends Chart {
     const pad = (Math.max(...ys) - Math.min(...ys) || 0.1) * 0.08;
     const [low, high] = [Math.min(...ys) - pad, Math.max(...ys) + pad];
     const [first, last] = this.range ?? [xs[0], Math.max(xs.at(-1), xs[0] + 1)];
-    const top = flags.length ? 24 : 10;
+    const top = flags.length || cover.length ? 24 : 10;
     const bottom = height - (tall ? 24 : 8);
     const right = this.names || 8;
     const sx = (x) => LEFT + ((x - first) / (last - first)) * (width - LEFT - right);
