@@ -890,8 +890,12 @@ tinker = [
 [package.dev-dependencies]
 dev = [
     { name = "httpx" },
+    { name = "markdown-it-py" },
     { name = "pytest" },
     { name = "tinker" },
+]
+site = [
+    { name = "markdown-it-py" },
 ]
 
 [package.metadata]
@@ -909,9 +913,11 @@ provides-extras = ["mlx", "tinker"]
 [package.metadata.requires-dev]
 dev = [
     { name = "httpx", specifier = ">=0.27" },
+    { name = "markdown-it-py", specifier = ">=3" },
     { name = "pytest", specifier = ">=8" },
     { name = "tinker", specifier = ">=0.43,<0.44" },
 ]
+site = [{ name = "markdown-it-py", specifier = ">=3" }]
 
 [[package]]
 name = "regex"

@@ -1,0 +1,364 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reflexive, post-training against a market that fights back</title>
+    <meta
+      name="description"
+      content="A post-training pipeline that teaches a language model to trade in a market that adapts to it. It runs on a laptop and is made to move to GPUs. With recorded runs to explore."
+    />
+    <link rel="canonical" href="{{site}}" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="{{site}}" />
+    <meta property="og:title" content="Post-training against a market that fights back" />
+    <meta property="og:description" content="A language model learns to trade. Each success makes the market harder. Explore the recorded runs." />
+    <meta property="og:image" content="{{site}}img/og.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#050506" />
+    <link rel="icon" href="replay/icon.svg" type="image/svg+xml" />
+    <link rel="preload" href="replay/vendor/inter.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="replay/base.css" />
+    <link rel="stylesheet" href="replay/figures.css" />
+    <link rel="stylesheet" href="site.css" />
+    <script type="importmap">
+      { "imports": { "three": "./replay/vendor/three.js" } }
+    </script>
+    <script type="application/json" id="data">{{data}}</script>
+    <script type="module" src="site.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="nav">
+      <div class="wrap">
+        <a class="brand" href="./" aria-label="Reflexive, home">
+          <img src="replay/icon.svg" alt="" width="26" height="26" />
+          <span>Reflexive</span>
+        </a>
+        <nav aria-label="Site">
+          <a href="#results">Results</a>
+          <a href="notes/">Design notes</a>
+          <a href="{{code}}">Code</a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="hero" aria-labelledby="title">
+        <div class="wrap">
+          <div class="pitch">
+            <h1 id="title">Post-training against a market that fights back</h1>
+            <p class="lead">A language model learns to trade. Each success makes the market harder.</p>
+            <p class="actions">
+              <a class="button primary" href="replay/">Open the replay</a>
+              <a class="button" href="{{code}}">Code on GitHub</a>
+            </p>
+          </div>
+          <figure class="stage">
+            <div class="figure3d" id="loop">
+              <img
+                src="img/loop.webp"
+                width="1755"
+                height="990"
+                fetchpriority="high"
+                alt="The training loop in 3D: a market of blocks, twelve lanes with price windows, the answers at their ends, the model as a tower, six gates and the league of champions, joined by a glowing track"
+              />
+              <canvas aria-hidden="true"></canvas>
+              <div class="tags"></div>
+            </div>
+            <figcaption>
+              <span>Steps {{loop.steps}} of a recorded run, {{loop.run}}</span>
+              <button class="button" type="button" id="loop-toggle" hidden>Pause</button>
+            </figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="results" id="results" aria-labelledby="results-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="results-title">It learned, then the market moved</h2>
+            <p class="lead">
+              Reward per window the model never trained on, after costs and a charge for risk. Staying out earns 0, an order that
+              is never finished costs 1.
+            </p>
+          </header>
+          <div class="runs" data-count="{{runs.count}}">{{runs}}</div>
+        </div>
+      </section>
+
+      <section class="loop" aria-labelledby="loop-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="loop-title">Six stations, one loop</h2>
+            <p class="lead">
+              Going around once takes {{stations.seconds}} seconds on the laptop, exams included. Each name opens its station in
+              the replay.
+            </p>
+          </header>
+          {{stations}}
+        </div>
+      </section>
+
+      <section class="window" aria-labelledby="window-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="window-title">One window, start to finish</h2>
+            <p class="lead">
+              Window {{example.window}} of step {{example.step}}. The model answers it six times, then every order is traded on the
+              hidden future.
+            </p>
+          </header>
+          <div class="trace">
+            <div class="reads">
+              <h3>What the model reads</h3>
+              <pre class="talk">{{example.reads}}</pre>
+              <p class="quiet">No ticker, no date, no price. It cannot remember what happened next.</p>
+            </div>
+            <figure class="price">
+              <h3>The price behind it, which it never sees</h3>
+              <div class="chart-slot" data-chart="window"></div>
+            </figure>
+            <div class="answers">
+              <h3>What the future says</h3>
+              {{example.answers}}
+            </div>
+            <div class="wrote">
+              <h3>The answer that earned the credit</h3>
+              <pre class="talk model">{{example.wrote}}</pre>
+              <p class="quiet">
+                The window was a {{example.state}}, where reversion pays. Credit is what trains the model, and nearly all of it goes
+                to the best answer. <a href="{{example.link}}#answers">See all twelve windows of this step</a>
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="rule" aria-labelledby="rule-title">
+        <div class="wrap">
+          <div class="rule-text">
+            <h2 id="rule-title">The rule survives compaction</h2>
+            <p class="lead">
+              Summarising a long context can lose a rule. A quarter of the training tasks have lost one, so the model learns to
+              follow it from memory.
+            </p>
+            {{finishing}}
+          </div>
+          <div class="rule-proof">
+            <figure>
+              <figcaption>The end of the full instructions</figcaption>
+              <pre class="talk">{{rule.full}}</pre>
+            </figure>
+            <figure>
+              <figcaption>The same after compaction</figcaption>
+              <pre class="talk">{{rule.lost}}</pre>
+            </figure>
+          </div>
+        </div>
+      </section>
+
+      <section class="gate" aria-labelledby="gate-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="gate-title">Six checks before a promotion</h2>
+            <p class="lead">Look often enough and some checkpoint gets lucky. So every look raises the bar, across runs.</p>
+          </header>
+          {{gate}}
+          <p class="quiet">
+            Values from the run with seed 11. Its comparisons were not charged for looks yet. Charged, both decisions stay the
+            same.
+          </p>
+          <h3>What goes wrong without this care</h3>
+          <div class="scroll">
+            <table class="mistakes">
+              <thead>
+                <tr>
+                  <th scope="col">Mistake</th>
+                  <th scope="col">Usual test</th>
+                  <th scope="col">This gate</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>The best of 20 checkpoints without skill is called skilled</td>
+                  <td data-name="Usual test"><span class="share"><span class="meter"><i style="transform: scaleX(0.67)"></i></span>67%</span></td>
+                  <td data-name="This gate"><span class="share"><span class="meter"><i style="transform: scaleX(0.007)"></i></span>0.7%</span></td>
+                </tr>
+                <tr>
+                  <td>A policy no better than a fixed rule is promoted within 12 looks</td>
+                  <td data-name="Usual test"><span class="share"><span class="meter"><i style="transform: scaleX(0.39)"></i></span>up to 39%</span></td>
+                  <td data-name="This gate"><span class="share"><span class="meter"><i style="transform: scaleX(0.07)"></i></span>up to 7%</span></td>
+                </tr>
+                <tr>
+                  <td>Five coins at the same hour count as five independent results</td>
+                  <td data-name="Usual test"><span class="share"><span class="meter"><i style="transform: scaleX(0.17)"></i></span>17%</span></td>
+                  <td data-name="This gate"><span class="share"><span class="meter"><i style="transform: scaleX(0.04)"></i></span>4%</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="league" aria-labelledby="league-title">
+        <div class="wrap">
+          <div class="league-text">
+            <h2 id="league-title">Standing still loses</h2>
+            <p class="lead">
+              A small, fast policy was promoted three times. Its first champion was kept as it was and traded again in every new
+              market.
+            </p>
+            {{league}}
+          </div>
+          <div class="chart-slot" data-chart="league"></div>
+        </div>
+      </section>
+
+      <section class="real" aria-labelledby="real-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="real-title">Real prices: ten exams, none passed</h2>
+            <p class="lead">
+              The fast policy learned to stay out. After costs it found nothing worth trading, and the gate let nothing through.
+            </p>
+          </header>
+          <div class="calendar">
+            <figure>
+              <div class="figure3d" id="calendar">
+                <img
+                  src="img/calendar.webp"
+                  width="1620"
+                  height="1020"
+                  loading="lazy"
+                  alt="A year of Bitcoin prices as a calendar of blocks, one block per day. The judged summer of 2025 is white, the days before it are orange"
+                />
+                <canvas aria-hidden="true"></canvas>
+                <div class="tip" role="status" hidden></div>
+              </div>
+              <figcaption class="quiet">
+                One year of Bitcoin, one block per day, as high as the day was volatile. The orange days were trained on, the
+                white ones are the exam, and the grey week between them is left out.
+              </figcaption>
+            </figure>
+            <div>
+              <dl class="facts">
+                <div><dt>Learned from</dt><dd>{{real.learned}}</dd></div>
+                <div><dt>Judged on</dt><dd>{{real.judged}}</dd></div>
+                <div><dt>Coins, hourly</dt><dd>{{real.coins}}</dd></div>
+              </dl>
+              {{real.exams}}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="reasons" aria-labelledby="reasons-title">
+        <div class="wrap">
+          <div class="reasons-head">
+            <h2 id="reasons-title">Four choices, four measurements</h2>
+            <p class="lead"><a href="notes/">The design notes</a> have the reasoning, and for each number a command that prints it again.</p>
+          </div>
+          <ul class="rows">
+            <li>
+              <b>22%</b>
+              <div>
+                <h3><a href="notes/#compared-with-the-group-not-with-zero">Compare answers to the same window</a></h3>
+                <p>On real prices, that much of the variance comes from the window and not from the decision.</p>
+              </div>
+            </li>
+            <li>
+              <b>25%, not 0.1%</b>
+              <div>
+                <h3><a href="notes/#a-strategy-has-to-survive-until-it-can-be-used">Keep unpopular strategies alive</a></h3>
+                <p>The share of reversion in a policy that cannot tell windows apart yet, with softmax credit.</p>
+              </div>
+            </li>
+            <li>
+              <b>38%, not 15%</b>
+              <div>
+                <h3><a href="notes/#few-large-exams-beat-many-small-ones">Take few, large exams</a></h3>
+                <p>How often an exam notices a small real gain, at the same total cost.</p>
+              </div>
+            </li>
+            <li>
+              <b>74%</b>
+              <div>
+                <h3><a href="notes/#numbers-with-their-meaning-in-words">Say what a number means</a></h3>
+                <p>Of the reachable reward remains when each number becomes one of five phrases, which a small model can read.</p>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <section class="move" aria-labelledby="move-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="move-title">From this laptop to GPUs</h2>
+            <p class="lead">
+              The pipeline calls a model through four functions: <code>sample</code>, <code>forward_backward</code>,
+              <code>optim_step</code> and <code>save</code>. A hosted model has the same four, so only the config changes.
+            </p>
+          </header>
+          <div class="ways">
+            <article>
+              <h3>On a Mac</h3>
+              <pre class="talk"><code>uv sync --extra mlx
+uv run reflexive</code></pre>
+              <dl class="facts">
+                <div><dt>Model</dt><dd>Qwen3 0.6B, 4-bit, LoRA</dd></div>
+                <div><dt>Needs</dt><dd>Apple Silicon, about 4 GB of memory</dd></div>
+                <div><dt>Takes</dt><dd>10 seconds for the fast policy, about 3 hours for the language model</dd></div>
+                <div><dt>State</dt><dd>every result on this page comes from it</dd></div>
+              </dl>
+            </article>
+            <article>
+              <h3>On a training service</h3>
+              <pre class="talk"><code>uv sync --extra tinker
+uv run reflexive run gpu</code></pre>
+              <dl class="facts">
+                <div><dt>Model</dt><dd>Qwen3.5 4B, or any other that the service has</dd></div>
+                <div><dt>Needs</dt><dd>a key for the Tinker API</dd></div>
+                <div><dt>Costs</dt><dd>about $80 to $100 for a full run, estimated from token counts</dd></div>
+                <div><dt>State</dt><dd>tested against a stand-in, never against the service</dd></div>
+              </dl>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="limits" aria-labelledby="limits-title">
+        <div class="wrap">
+          <h2 id="limits-title">What this does not show</h2>
+          <dl class="facts wide">
+            <div><dt>A profit</dt><dd>The arena is synthetic, and how fast it adapts is a setting. Skill there shows that the pipeline works.</dd></div>
+            <div><dt>A trading day</dt><dd>Each task is one order for the next 24 hours, without an order book or a portfolio.</dd></div>
+            <div><dt>A large run</dt><dd>Sampling and training take turns, and a run that was stopped cannot be resumed.</dd></div>
+          </dl>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="wrap">
+        <p class="foot-name">
+          The name goes back to George Soros: prices react to the people who trade on them.
+        </p>
+        <nav aria-label="Footer">
+          <a href="replay/">Replay</a>
+          <a href="notes/">Design notes</a>
+          <a href="{{code}}">Code</a>
+        </nav>
+        <p class="quiet">
+          GPL-3.0. Built with three.js (MIT) and Inter (OFL). The model is Qwen3 0.6B (Apache 2.0), the prices come from
+          Binance’s public archive.
+        </p>
+      </div>
+    </footer>
+  </body>
+</html>
