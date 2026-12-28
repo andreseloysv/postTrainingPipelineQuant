@@ -33,6 +33,16 @@
   --head: 1rem;
   --title: 2.25rem;
   --hero: 3.5rem;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+  --space-2xl: 64px;
+  --space-3xl: 96px;
+  --space-4xl: 144px;
+  --space-5xl: 176px;
   --gutter: 32px;
   --radius: 8px;
   --quick: 120ms;
@@ -100,7 +110,7 @@ select {
 .button,
 .field select {
   height: 34px;
-  padding: 0 16px;
+  padding: 0 var(--space-md);
   border: 1px solid var(--hair-strong);
   border-radius: var(--radius);
   background: transparent;

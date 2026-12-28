@@ -3,16 +3,6 @@
 /* Hallmark · dismissed 58 · the owner asked for a page with all the information, and most of the counted words are cells of tables with recorded results; no single screen has more than one idea */
 
 :root {
-  --space-2xs: 4px;
-  --space-xs: 8px;
-  --space-sm: 12px;
-  --space-md: 16px;
-  --space-lg: 24px;
-  --space-xl: 40px;
-  --space-2xl: 64px;
-  --space-3xl: 96px;
-  --space-4xl: 144px;
-  --space-5xl: 176px;
   --gutter: 64px;
   --columns: 32px;
   --wrap: 1312px;
@@ -27,7 +17,6 @@
 }
 
 html {
-  scroll-behavior: smooth;
   scroll-padding-top: var(--space-xl);
   -webkit-text-size-adjust: 100%;
 }
@@ -775,10 +764,5 @@ mark {
   .mistakes td[data-name]::before {
     content: attr(data-name);
     color: var(--dim);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
   }
 }

@@ -6,7 +6,7 @@
   text-wrap: pretty;
 }
 * + .quiet {
-  margin-top: 12px;
+  margin-top: var(--space-sm);
 }
 .quiet:empty {
   display: none;
@@ -38,7 +38,7 @@
   position: absolute;
   top: 0;
   left: 0;
-  padding: 0 0 var(--line, 16px) 8px;
+  padding: 0 0 var(--line, var(--space-md)) var(--space-xs);
   border: 0;
   border-left: 1px solid var(--hair-strong);
   background: transparent;
@@ -67,14 +67,14 @@
   display: block;
 }
 .tags .below {
-  padding: var(--line) 0 0 8px;
+  padding: var(--line) 0 0 var(--space-xs);
 }
 .tags .below::after {
   top: -2px;
   bottom: auto;
 }
 .tags .left {
-  padding-right: 8px;
+  padding-right: var(--space-xs);
   padding-left: 0;
   border-right: 1px solid var(--hair-strong);
   border-left: 0;
@@ -96,7 +96,7 @@
   left: 0;
   z-index: 3;
   max-width: 260px;
-  padding: 8px 12px;
+  padding: var(--space-xs) var(--space-sm);
   border: 1px solid var(--hair-strong);
   border-radius: var(--radius);
   background: var(--panel);
@@ -115,7 +115,7 @@
 .tip dl {
   display: grid;
   grid-template-columns: auto auto;
-  gap: 0 12px;
+  gap: 0 var(--space-sm);
 }
 .tip dt {
   color: var(--ink);
@@ -131,21 +131,21 @@ table {
   font-variant-numeric: tabular-nums;
 }
 th {
-  padding: 0 0 8px;
+  padding: 0 0 var(--space-xs);
   color: var(--dim);
   font-weight: 400;
   text-align: left;
   vertical-align: bottom;
 }
 td {
-  padding: 8px 0;
+  padding: var(--space-xs) 0;
   border-top: 1px solid var(--hair);
 }
 table:not(:has(thead)) tr:first-child td {
   border-top: 0;
 }
 :is(td, th) + :is(td, th) {
-  padding-left: 16px;
+  padding-left: var(--space-md);
 }
 :is(td, th).number {
   text-align: right;
@@ -164,10 +164,10 @@ tr[aria-selected="true"] td:first-child {
   box-shadow: inset 2px 0 0 var(--accent);
 }
 table:has([data-pick]) :is(th, td):first-child {
-  padding-left: 12px;
+  padding-left: var(--space-sm);
 }
 table:has([data-pick]) :is(th, td):last-child {
-  padding-right: 12px;
+  padding-right: var(--space-sm);
 }
 td button {
   padding: 0;
@@ -177,7 +177,7 @@ td button {
   cursor: pointer;
 }
 details {
-  margin-top: 12px;
+  margin-top: var(--space-sm);
   color: var(--dim);
   font-size: var(--label);
 }
@@ -189,7 +189,7 @@ summary:hover {
   color: var(--ink);
 }
 details > * + * {
-  margin-top: 12px;
+  margin-top: var(--space-sm);
 }
 details .scroll {
   max-height: 320px;
@@ -207,7 +207,7 @@ details .scroll {
   vertical-align: middle;
 }
 .matrix tbody td {
-  padding: 8px 0;
+  padding: var(--space-xs) 0;
   border: 2px solid var(--bg);
   text-align: center;
 }
@@ -236,10 +236,10 @@ details .scroll {
 .windows {
   display: grid;
   grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
-  gap: 12px;
+  gap: var(--space-sm);
 }
 .windows button {
-  padding: 8px 12px 12px;
+  padding: var(--space-xs) var(--space-sm) var(--space-sm);
   border: 1px solid var(--hair);
   border-radius: var(--radius);
   background: transparent;
@@ -259,7 +259,7 @@ details .scroll {
 .windows span {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-xs);
   white-space: nowrap;
 }
 .windows b {
@@ -272,14 +272,14 @@ details .scroll {
   display: block;
   width: 100%;
   height: 56px;
-  margin-top: 8px;
+  margin-top: var(--space-xs);
 }
 .spark .line {
   vector-effect: non-scaling-stroke;
 }
 .talk {
   max-width: 96ch;
-  padding: 2px 0 2px 16px;
+  padding: 2px 0 2px var(--space-md);
   border-left: 2px solid var(--hair-strong);
   color: var(--mut);
   font: 400 var(--small) / 1.65 var(--mono);
@@ -287,7 +287,7 @@ details .scroll {
   overflow-wrap: anywhere;
 }
 .talk + .talk {
-  margin-top: 16px;
+  margin-top: var(--space-md);
 }
 .talk.model {
   border-color: var(--accent);
@@ -296,14 +296,14 @@ details .scroll {
 .drafts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px 32px;
+  gap: var(--space-lg) 32px;
 }
 .drafts .talk {
   margin: 0;
 }
 .checks {
   display: grid;
-  gap: 12px;
+  gap: var(--space-sm);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -311,7 +311,7 @@ details .scroll {
 .checks li {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
-  gap: 0 12px;
+  gap: 0 var(--space-sm);
 }
 .checks span {
   display: block;
@@ -330,7 +330,7 @@ details .scroll {
   stroke: var(--stop);
 }
 .checks .verdict {
-  margin-top: 4px;
+  margin-top: var(--space-2xs);
 }
 
 /* charts ----------------------------------------------------------------------------------- */
@@ -449,7 +449,7 @@ details .scroll {
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 20px;
+  gap: var(--space-2xs) 20px;
   margin-bottom: 20px;
   color: var(--mut);
   font-size: var(--label);
@@ -457,7 +457,7 @@ details .scroll {
 .legend span {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-xs);
 }
 .legend i {
   flex: none;
