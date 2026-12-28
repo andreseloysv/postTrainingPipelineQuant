@@ -56,8 +56,8 @@ A trained one has it in its weights. The exam measures both cases.
 **Compared with the group, not with zero.** Every window is answered several times, and only the distance to the
 group's average trains the model (GRPO). What the window did to everybody cancels. With random decisions that is
 5% of the reward's variance in the arena and 22% on real prices *(measure: baseline)*. It grows as the policy makes
-up its mind: from 13% in the first quarter of the run with seed 11 to 32% in the last. The distance is not divided by
-the group's spread: a window where the choice hardly matters should teach little.
+up its mind: from 13 or 14% in the first quarter of the recorded runs to between 20 and 50% after that. The distance
+is not divided by the group's spread: a window where the choice hardly matters should teach little.
 
 **A warm start without knowledge.** The untrained model finishes 1% of its orders, because it writes the call in
 another format. So it first sees well-formed calls whose every decision is drawn at random. Skill that shows up
@@ -78,10 +78,10 @@ Fast policy, means over three seeds, reward in the last market generation *(meas
 also mean a harder market, so compare within a row, not between rows. In every row the champion that stopped
 learning has lost its whole edge. The fast policy learns with any charge.
 
-The language model needs it for two reasons. One is the credit described next. The other is its language: a few
-times in a run it starts to repeat itself, in up to 18 of the 72 answers of a step. Such an answer can be 100 nats away
-from the warm start and pays 10 for it, about twenty times what a good order earns. The next step is nearly free of
-it. Step 125 of the recording with seed 11 shows a case under *Answers*.
+The language model needs it for two reasons. One is the credit described next. The other is its language. In one
+step out of seven some answers go astray, up to 12 of the 72: they repeat a word, or invent parts of a call. Such an
+answer can be 100 nats away from the warm start and pays 10 for it, about twenty times what a good order earns.
+Step 125 of the recording with seed 11 shows a case under *Answers*.
 
 **A strategy has to survive until it can be used.** A language model cannot tell windows apart at first, so every
 strategy is judged by its average over all of them. Reversion is right in a range and a disaster in a squeeze.
@@ -100,21 +100,37 @@ is right somewhere. The idea is the one behind [MPO](https://arxiv.org/abs/1806.
 is described in [FlowRL](https://arxiv.org/abs/2509.15207). The price is that noisy rewards favour volatile
 answers. So it is used where a decision is averaged over 64 futures, and not on real prices.
 
-**The same credit makes details visible.** These are the recorded answers of the language model, credited in both ways.
-The numbers say how many standard errors lie between the better setting and the other one *(measure: signal)*:
+**Two things this credit cannot see.** It compares the answers to one window with each other. What nobody tries and
+what everybody does stay invisible. The run with seed 12 shows both:
+
+- A strategy can still die out. Between steps 40 and 43 momentum fell from 33 of the 72 answers to none, and what
+  nobody tries earns no credit. From then on the model traded trends with breakouts. The best breakout earns +0.38
+  there and the best momentum order +0.47 *(measure: credit)*, so the total hardly shows what is missing.
+- A shared habit is free. From step 116 to 181 no answer mentioned volume any more, which is about 20 nats away from
+  the warm start. All answers paid the same for it, so the comparison did not notice. The gate did, because its limit
+  on drift is absolute: it refused steps 120 and 160 for this, too. In the first market volume decides nothing. Later
+  it is what gives a trap away.
+
+One change would cover both: the warm start writes one of the six answers. It still tries every strategy, and next to
+it a shared habit has a price. The softmax then needs p\*/q as its weight instead of p\*/p, where q is the mixture that
+wrote the answers. This is not built yet.
+
+**The same credit makes details visible.** These are the answers of both recorded runs, credited in both ways. The
+numbers say how many standard errors lie between the better setting and the other one *(measure: signal)*:
 
 | Better setting, and what it is compared with | Usual credit | Softmax credit |
 | -------------------------------------------- | ------------ | -------------- |
-| trend: momentum, other strategies            | 7.4          | 8.4            |
-| trend: momentum over 96 bars, over 12        | 1.5          | 4.9            |
-| range: reversion, other strategies           | 16.6         | 18.8           |
-| range: reversion over 96 bars, over 12       | 2.1          | 7.1            |
-| squeeze: breakout, other strategies          | 14.3         | 23.1           |
-| squeeze: breakout over 48 bars, over 96      | 1.7          | 7.7            |
-| noise: staying out, other strategies         | 13.6         | 20.7           |
+| trend: momentum, other strategies            | 9.8          | 10.5           |
+| trend: momentum over 96 bars, over 12        | 0.4          | 6.0            |
+| range: reversion, other strategies           | 21.6         | 32.2           |
+| range: reversion over 96 bars, over 12       | 2.4          | 9.3            |
+| squeeze: breakout, other strategies          | 21.4         | 35.2           |
+| squeeze: breakout over 48 bars, over 96      | 5.2          | 15.0           |
+| noise: staying out, other strategies         | 25.6         | 36.4           |
 
-The usual credit hardly says which lookback pays. A single reversion in a squeeze costs 1.5 and moves the average of
-its whole group, and that hides differences of 0.1 between good orders. Softmax credit only asks which answer is best.
+The usual credit says little about which lookback pays. A single reversion in a squeeze costs 1.5 and moves the average
+of its whole group, and that hides differences of 0.1 between good orders. Softmax credit only asks which answer is
+best.
 
 **A slow start and an average.** One update can change a small model's mind. In a test run the exam fell from +0.03
 at step 25 to −0.10 at step 50, while the reward during training kept rising: the most likely answer to a squeeze
@@ -123,6 +139,10 @@ about eleven steps, because the optimiser overshoots. So the learning rate grows
 and champions use a running average over about ten, which cancels most of a swing. The average starts anew after a
 promotion, so that it does not drag the old market along. The fast policy needs neither, and a hosted service cannot
 average weights.
+
+The newest weights can also break for a moment. At steps 358 and 359 of the run with seed 12 two thirds of the answers
+contained a call that nobody can read, for example with a comma in the place of a colon. At step 360 all of them were
+fine again. The average finished every order in the exam of that step.
 
 ## 5. The gate
 
@@ -168,9 +188,11 @@ cases *(measure: leak)*. It would miss future prices in a prompt, because orders
 shuffled futures either. For that, a unit test changes every price after a decision and requires that all prompts up
 to it stay the same, letter by letter.
 
-**One recording is older than some of these rules.** The run with seed 11 took exams on 192 windows every 20 steps, its
-comparisons were not charged for looks, and its drift came from the last training batch, not from the exam. The
-current gate, given the recorded rewards, decides every exam the same way *(measure: regrade)*.
+**The recordings are older than some of these rules.** The run with seed 11 took exams on 192 windows every 20 steps,
+and its comparisons were not charged for looks. In both runs the drift came from the last training batch, not from the
+exam. The current gate, given the recorded rewards, decides every exam the same way *(measure: regrade)*. Measured on
+exam answers, the three champions are 2.6, 3.3 and 2.8 nats away from the warm start, far below the limit of 12. That
+needs the saved adapters, which are not in the repository.
 
 ## 6. Real prices
 

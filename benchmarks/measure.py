@@ -218,7 +218,8 @@ def credit(weight: float = 0.1) -> None:
     config = Config(market=Market(futures=64))
     tasks = ArenaForge(config, MarketParams()).train(1, 800)
     grid = [Order(s, lb, size) for s, lb, size in product(range(4), LOOKBACKS, SIZES)]
-    earns = order_rewards(tasks, grid, config).reshape(4, -1, len(tasks)).mean(axis=1)
+    each = order_rewards(tasks, grid, config).reshape(4, -1, len(tasks))
+    earns = each.mean(axis=1)
 
     def settled(value: np.ndarray) -> np.ndarray:
         p = np.exp((value - value.max(axis=0)) / weight)
@@ -232,6 +233,9 @@ def credit(weight: float = 0.1) -> None:
     print(" " * 26 + "".join(f"{name:>11}" for name in STRATEGIES))
     for name, (values, style) in rows.items():
         print(f"{name:26}" + "".join(f"{format(v, style):>11}" for v in values))
+    for k, state in enumerate(REGIMES):
+        best = each[:, :, [task.regime == k for task in tasks]].mean(axis=2).max(axis=1)
+        print(f"{'its best order, ' + state:26}" + "".join(f"{v:>+11.2f}" for v in best))
 
 
 def _recorded(names: str) -> Iterator[tuple[str, list[dict]]]:

@@ -1,6 +1,7 @@
 /* Hallmark · v2.0.0 · shape: one window followed through the loop · job: try · theme: the owner's own (Agentic Software Factory: near-black, one amber, Inter), locked by the app this page presents · nav: edge-aligned · hero: Stage, the figure bleeding off the right edge · footer: colophon · signature: the loop in the hero replays real training steps */
 /* Hallmark · pre-emit critique: P4 H5 E4 S5 R4 V4 · weakest: R, a pipeline tempts to show every number; the page keeps those of the recorded runs and leaves the rest to the notes */
 /* Hallmark · dismissed 58 · the owner asked for a page with all the information, and most of the counted words are cells of tables with recorded results; no single screen has more than one idea */
+/* Hallmark · dismissed 46a · every percentage of a run is read from its recording by build.py, 99.9% is the deflated Sharpe ratio at a promotion */
 
 :root {
   --gutter: 64px;
@@ -272,6 +273,13 @@ td {
 .runs[data-count="2"] .run {
   align-content: start;
 }
+.remark {
+  max-width: 72ch;
+  margin-top: var(--space-2xl);
+  color: var(--mut);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
 
 .stations {
   font-size: var(--body);
@@ -304,7 +312,8 @@ td {
   font-size: var(--body);
   line-height: 1.7;
 }
-.trace .quiet {
+.trace .quiet,
+.league-text .quiet {
   margin-top: var(--space-lg);
   max-width: 62ch;
 }

@@ -71,21 +71,27 @@ The reasons and the measurements behind them are in [docs/design.md](docs/design
 Reward is the result per window in units of volatility, after costs and a charge for risk. Staying out earns 0, an order
 that is never finished −1.
 
-**A language model on a laptop.** Qwen3 0.6B, seed 11, 240 steps in 107 minutes. Every number comes from 192 windows per
-market that it never trained on.
+**A language model on a laptop.** Qwen3 0.6B, trained twice with different seeds. This is seed 12, 360 steps in 140
+minutes. Every number comes from 384 windows per market that it never trained on.
 
 |                                                     | Reward     | One fixed rule | Best possible |
 | --------------------------------------------------- | ---------- | -------------- | ------------- |
-| untrained, finishes 1% of its orders                | −0.990     | +0.072         | +0.347        |
-| after the warm start, which only teaches the format | −0.493     | +0.072         | +0.347        |
-| step 60, promoted                                   | **+0.189** | +0.072         | +0.347        |
-| the same policy after the market has adapted        | −0.076     | +0.050         | +0.238        |
-| step 240                                            | **+0.100** | +0.050         | +0.238        |
+| untrained, finishes 1% of its orders                | −0.995     | +0.075         | +0.362        |
+| after the warm start, which only teaches the format | −0.530     | +0.075         | +0.362        |
+| step 240, promoted                                  | **+0.184** | +0.075         | +0.362        |
+| the same policy after the market has adapted        | +0.082     | +0.037         | +0.251        |
+| step 320, promoted again                            | **+0.118** | +0.037         | +0.251        |
+| the same policy after the market has adapted again  | +0.045     | +0.010         | +0.188        |
+| the first champion in that market, kept as it was   | −0.025     | +0.010         | +0.188        |
 
-At step 60 it picked the right strategy in 136 of 192 windows, although nobody ever tells it the state of a window. Its
-promotion changed the market and took that lead away. After 180 more steps it earned twice as much as the fixed rule
-again, but the gate did not promote it a second time. After nine looks at the same exam, neither its lead nor its
-profit was certain enough. The model is quick to learn which strategy fits, and slow to learn lookback and size.
+Seed 11 is a shorter run with smaller exams, 240 steps in 107 minutes. It was promoted at step 60 with +0.189, and the
+new market took that down to −0.076. At step 240 it was back at +0.100, twice as much as the fixed rule. The gate still
+refused it: after nine looks at the same exam, neither its lead nor its profit was certain enough.
+
+Both runs earn the same in the first market, with different policies. Seed 11 picked the right strategy in 136 of 192
+windows, although nobody ever tells it the state of a window. Seed 12 lost momentum at step 43, before it could tell
+trends apart, and traded them with breakouts from then on. [Why that happens](docs/design.md#4-learning), and what would
+prevent it, is in the design notes.
 
 **The loop, several times.** The fast policy is promoted three times in 240 steps. Its first champion is kept as it was:
 
@@ -127,6 +133,8 @@ the path. Another service or a cluster of your own needs one more class with the
 
 ## Limits and next steps
 
+- A strategy that no answer tries any more cannot come back. One answer per window from the warm start would keep all of
+  them in play. This is the next change to the training itself.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects

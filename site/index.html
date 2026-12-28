@@ -88,6 +88,11 @@
             </p>
           </header>
           <div class="runs" data-count="{{runs.count}}">{{runs}}</div>
+          <p class="remark">
+            Both runs earn the same in the first market, with different policies. Seed 12 stopped trying momentum at step
+            {{lost.step}}, before it could tell trends apart, and has traded them with breakouts since.
+            <a href="notes/#two-things-this-credit-cannot-see">Why, and what would prevent it</a>
+          </p>
         </div>
       </section>
 
@@ -126,6 +131,10 @@
             <div class="answers">
               <h3>What the future says</h3>
               {{example.answers}}
+              <p class="quiet">
+                This context had lost the rule that an order only counts with <code>is_done</code>. {{example.again}} of the six answers
+                left their order unfinished at first and needed a second turn.
+              </p>
             </div>
             <div class="wrote">
               <h3>The answer that earned the credit</h3>
@@ -169,7 +178,10 @@
             <p class="lead">Look often enough and some checkpoint gets lucky. So every look raises the bar, across runs.</p>
           </header>
           {{gate}}
-          <p class="quiet">{{gate.note}}</p>
+          <p class="quiet">
+            Values from the run with seed {{gate.seed}}. It measured the drift on its last training answers. Today’s gate takes the
+            exam’s own answers and decides the same.
+          </p>
           <h3>What goes wrong without this care</h3>
           <div class="scroll">
             <table class="mistakes">
@@ -211,6 +223,10 @@
               market.
             </p>
             {{league}}
+            <p class="quiet">
+              The language model shows the same after two promotions. Its first champion earns {{model.frozen}} in the last market, the
+              policy that kept learning {{model.learning}}.
+            </p>
           </div>
           <div class="chart-slot" data-chart="league"></div>
         </div>
@@ -310,7 +326,7 @@ uv run reflexive</code></pre>
               <dl class="facts">
                 <div><dt>Model</dt><dd>Qwen3 0.6B, 4-bit, LoRA</dd></div>
                 <div><dt>Needs</dt><dd>Apple Silicon, about 4 GB of memory</dd></div>
-                <div><dt>Takes</dt><dd>10 seconds for the fast policy, about 3 hours for the language model</dd></div>
+                <div><dt>Takes</dt><dd>10 seconds for the fast policy, 2½ hours for the language model</dd></div>
                 <div><dt>State</dt><dd>every result on this page comes from it</dd></div>
               </dl>
             </article>
@@ -334,6 +350,7 @@ uv run reflexive run gpu</code></pre>
           <h2 id="limits-title">What this does not show</h2>
           <dl class="facts wide">
             <div><dt>A profit</dt><dd>The arena is synthetic, and how fast it adapts is a setting. Skill there shows that the pipeline works.</dd></div>
+            <div><dt>A full repertoire</dt><dd>A strategy that no answer tries any more cannot come back. It happened in one of the two runs.</dd></div>
             <div><dt>A trading day</dt><dd>Each task is one order for the next 24 hours, without an order book or a portfolio.</dd></div>
             <div><dt>A large run</dt><dd>Sampling and training take turns, and a run that was stopped cannot be resumed.</dd></div>
           </dl>

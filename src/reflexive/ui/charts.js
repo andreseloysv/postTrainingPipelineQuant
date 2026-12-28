@@ -141,11 +141,15 @@ export class LineChart extends Chart {
       const from = sx(this.hidden);
       parts.push(svg("rect", { class: "hidden-part", x: from, y: top, width: width - right - from, height: bottom - top }));
     }
+    // "promoted, market 2", "market 2" or "2": the longest form that fits everywhere
+    const forms = [(name) => name, (name) => name.split(", ").at(-1), (name) => name.replace(/\D+/, "")];
+    const fits = (text, k) => sx(flags[k].x) + text.length * 6 + 12 < (flags[k + 1] ? sx(flags[k + 1].x) : width);
+    const short = forms.find((form) => flags.every(({ name }, k) => fits(form(name), k))) ?? forms.at(-1);
     flags.forEach(({ x, name }, k) => {
-      const room = sx(flags[k + 1]?.x ?? last) - sx(x);
+      const text = short(name);
       parts.push(
         svg("line", { class: "flag", x1: sx(x), x2: sx(x), y1: 4, y2: bottom }),
-        svg("text", { x: sx(x) + 6, y: 13 }, room > name.length * 6 + 12 ? name : room > 18 ? name.replace(/\D+/, "") : ""),
+        svg("text", { x: sx(x) + 6, y: 13 }, fits(text, k) ? text : ""),
       );
     });
     const path = (points) => `M${points.map(([x, y]) => `${sx(x)} ${sy(y)}`).join("L")}`;

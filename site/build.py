@@ -31,9 +31,9 @@ LINKS = {
     "files": f"{CODE}/blob/main",
 }
 
-SHOWN = "qwen3-seed-11.json.gz"  # the run that the explanations take their numbers from
-EXAMPLE = {"file": "qwen3-seed-11.json.gz", "step": 55, "window": 7}  # its six answers disagree
-LOOP = {"file": "qwen3-seed-11.json.gz", "steps": (59, 61)}  # around a promotion
+SHOWN = "qwen3-seed-12.json.gz"  # the run that the explanations take their numbers from
+EXAMPLE = {"file": "qwen3-seed-12.json.gz", "step": 53, "window": 10}  # its six answers disagree
+LOOP = {"file": "qwen3-seed-12.json.gz", "steps": (319, 321)}  # around a promotion
 
 RIGHT = '<svg class="verdict passed" viewBox="0 0 16 16" role="img" aria-label="passed"><path d="m2.5 8.5 3.5 3.5 7.5-8"/></svg>'
 WRONG = '<svg class="verdict failed" viewBox="0 0 16 16" role="img" aria-label="failed"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>'
@@ -123,7 +123,7 @@ def result(run: Run, k: int) -> str:
         exam = next(e for e in run.exams() if e["step"] == promoted["step"])
         moments += [(f"Step {promoted['step']}, promoted", exam), ("The same policy, market adapted", after)]
     if last["step"] not in {p["step"] for p in run.of("promoted")}:
-        moments.append((f"Step {last['step']}", last))
+        moments.append((f"Step {last['step']}, refused", last))
     rows = [[name, signed(exam["score"]), right_strategy(exam)] for name, exam in moments]
     return f"""<article class="run">
       <h3>{escape(run.name)}</h3>
@@ -168,7 +168,10 @@ def example(run: Run) -> dict[str, str]:
             text = f"{order['strategy']} over {order['lookback']} bars, size {order['size']}"
         rows.append([text, signed(answer["reward"], 2), signed(answer["advantage"], 2)])
     best = max(group["samples"], key=lambda a: a["reward"])
+    again = sum('"is_done":false' in answer["turns"][0]["text"] for answer in group["samples"])
+    assert task["compacted"] and task["regime"] == "range" and all(answer["order"] for answer in group["samples"])
     return {
+        "example.again": ("None", "One", "Two", "Three", "Four", "Five", "All")[again],
         "example.reads": code(task["prompt"]),
         "example.wrote": code(best["turns"][-1]["text"]),
         "example.answers": table(["The six orders", "Reward", "Credit"], rows),
@@ -177,6 +180,15 @@ def example(run: Run) -> dict[str, str]:
         "example.window": str(EXAMPLE["window"] + 1),
         "example.link": f"replay/?run={run.file}&amp;step={EXAMPLE['step']}&amp;window={EXAMPLE['window'] + 1}",
     }
+
+
+def differences(run: Run) -> dict[str, str]:
+    """What the run did that the other one did not. It lost a strategy, and saw two new markets."""
+    tried = lambda e: {a["order"]["strategy"] for group in e["groups"] for a in group["samples"] if a["order"]}  # noqa: E731
+    lost = 1 + max(e["step"] for e in run.of("episodes") if "momentum" in tried(e))
+    assert lost < run.steps / 2
+    _, _, learning, frozen = league(run)[-1]
+    return {"lost.step": str(lost), "model.learning": signed(learning), "model.frozen": signed(frozen)}
 
 
 def last_lines(run: Run) -> dict[str, str]:
@@ -202,7 +214,7 @@ def finishing(run: Run) -> str:
 CHECKS = {
     "beats the champion": ("on the same windows, with 95% certainty", "above 0", lambda v: signed(v)),
     "beats one fixed rule": ("so one good order for everything is not enough", "above 0", lambda v: signed(v)),
-    "not a lucky draw": ("deflated Sharpe ratio, charged for every look", "95%", lambda v: f"{v:.1%}"),
+    "not a lucky draw": ("deflated Sharpe ratio, charged for every look", "95%", lambda v: "over 99.9%" if v > 0.999 else f"{v:.1%}"),
     "cannot see the future": ("the same orders on shuffled futures must earn nothing", "below 3", lambda v: f"{v:.2f}"),
     "finishes its orders": ("also when the rule is missing from the context", "95%", lambda v: f"{v:.0%}"),
     "still speaks the same language": ("drift from the warm start, in nats per reply", "up to 12", lambda v: f"{v:.1f}"),
@@ -221,10 +233,7 @@ def gate(run: Run) -> dict[str, str]:
             cells.append(f"{style(check['value'])} {RIGHT if check['passed'] else WRONG}")
         rows.append([f"<b>{name[0].upper() + name[1:]}</b><span>{why}</span>", limit, *cells])
     heads = ["Check", "Needs", *(f"Step {g['step']}, {'promoted' if g['passed'] else 'refused'}" for g in shown)]
-    note = f"Values from the run with seed {run.config['seed']}."
-    if run.file == "qwen3-seed-11.json.gz":
-        note += " Its comparisons were not charged for looks yet. Charged, both decisions stay the same."
-    return {"gate": table(heads, rows, kind="checks-table"), "gate.note": note}
+    return {"gate": table(heads, rows, kind="checks-table"), "gate.seed": str(run.config["seed"])}
 
 
 def league(run: Run) -> list[list[float]]:
@@ -356,6 +365,7 @@ def build(folder: Path) -> None:
         ),
         **stations(shown),
         **example(runs[EXAMPLE["file"]]),
+        **differences(shown),
         **last_lines(shown),
         **gate(shown),
         **real_prices(real),
