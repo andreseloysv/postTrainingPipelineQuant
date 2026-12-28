@@ -34,6 +34,7 @@ LINKS = {
 SHOWN = "qwen3-seed-12.json.gz"  # the run that the explanations take their numbers from
 EXAMPLE = {"file": "qwen3-seed-12.json.gz", "step": 53, "window": 10}  # its six answers disagree
 LOOP = {"file": "qwen3-seed-12.json.gz", "steps": (319, 321)}  # around a promotion
+# img/loop.webp and img/og.jpg show the moment before these steps. Take them again when the steps change.
 
 RIGHT = '<svg class="verdict passed" viewBox="0 0 16 16" role="img" aria-label="passed"><path d="m2.5 8.5 3.5 3.5 7.5-8"/></svg>'
 WRONG = '<svg class="verdict failed" viewBox="0 0 16 16" role="img" aria-label="failed"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>'
