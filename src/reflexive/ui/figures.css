@@ -227,13 +227,13 @@ details .scroll {
   padding-left: 0;
 }
 .board tr > th:first-child {
-  padding-right: 10px;
+  padding-right: 8px;
 }
 .board tr:nth-child(2) th {
   font-size: var(--small);
 }
 .board :is(td, th):nth-child(4n + 1):not(:first-child, [rowspan]) {
-  border-right: 6px solid var(--bg);
+  border-right: 8px solid var(--bg); /* a gap between the blocks of columns */
 }
 .meter {
   position: relative;
