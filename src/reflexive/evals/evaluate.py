@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from itertools import product
 
 import numpy as np
 
@@ -15,8 +14,8 @@ from reflexive.evals.stats import per_moment, sharpe
 from reflexive.market.arena import REGIMES
 from reflexive.market.execution import STRATEGIES, positions, reference_vol
 from reflexive.policy.base import Policy
+from reflexive.rl.orders import GRID
 from reflexive.rl.rollout import judge, run_episodes
-from reflexive.rl.warmup import LOOKBACKS, SIZES
 
 
 @dataclass(frozen=True)
@@ -127,18 +126,17 @@ class Yardsticks:
 
 
 def yardsticks(choose_on: list[Task], score_on: list[Task], config: Config) -> Yardsticks:
-    grid = [Order(s, lb, size) for s, lb, size in product(range(3), LOOKBACKS, SIZES)] + [Order(3, 24, 0.0)]
-    chosen = order_rewards(choose_on, grid, config)
+    chosen = order_rewards(choose_on, GRID, config)
     best_rule = int(chosen.mean(axis=1).argmax())
-    scored = order_rewards(score_on, grid, config)
-    fixed, fixed_rewards = grid[best_rule], scored[best_rule]
+    scored = order_rewards(score_on, GRID, config)
+    fixed, fixed_rewards = GRID[best_rule], scored[best_rule]
     if any(task.regime is None for task in score_on):
         return Yardsticks(fixed, fixed_rewards, None)
     known, asked = ([(task.regime, task.trap) for task in tasks] for tasks in (choose_on, score_on))
     best = np.zeros(len(score_on))
     for cell in set(asked):
         seen = [i for i, k in enumerate(known) if k == cell]
-        rule = int(chosen[:, seen].mean(axis=1).argmax()) if seen else len(grid) - 1
+        rule = int(chosen[:, seen].mean(axis=1).argmax()) if seen else len(GRID) - 1
         where = [i for i, k in enumerate(asked) if k == cell]
         best[where] = scored[rule, where]
     return Yardsticks(fixed, fixed_rewards, best)

@@ -81,6 +81,47 @@ def test_the_loop_also_learns_with_answers_of_the_warm_start(tmp_path):
     assert scores[0] < 0 < max(scores[1:])
 
 
+def test_the_loop_learns_from_every_order_and_writes_none(tmp_path):
+    rl = RL(learn_from="orders", lr=0.04, tasks=16, kl_weight=0.1, average=0.9)
+    config = Config(seed=1, steps=40, market=Market(futures=16), rl=rl, eval=Eval(every=20, tasks=64, futures=4))
+    store, pipeline, status = _run(tmp_path, config)
+    events = store.events(pipeline.run_id)
+    of = {kind: [event for event in events if event["type"] == kind] for kind in {event["type"] for event in events}}
+    assert status == "finished"
+    assert "episodes" not in of and "text" not in of
+    assert "rollout" not in {event["stage"] for event in of["stage"]}
+    orders = of["started"][0]["orders"]
+    assert len(orders) == 49 and orders[-1]["strategy"] == "flat"
+    assert len(of["orders"]) == len(of["train"]) == 40
+    windows = of["orders"][-1]["windows"]
+    assert [w["task"] for w in windows] == [task["id"] for task in of["tasks"][-1]["tasks"]] and len(windows) == 12
+    for window in windows:
+        assert len(window["rewards"]) == len(window["policy"]) == 49
+        assert sum(window["policy"]) == pytest.approx(1, abs=0.01)
+        assert window["rewards"][-1] == 0
+    first, last = of["train"][0], of["train"][-1]
+    assert first["finished"] == pytest.approx(0.5) and last["finished"] > 0.9, "it found out that unfinished orders fail"
+    assert first["kl"] < last["kl"] and first["entropy"] > last["entropy"]
+    assert first["reward"] < last["reward"]
+    assert last["groups_used"] == 16 and last["format"] < first["format"]
+    scores = [event["score"] for event in of["eval"]]
+    assert scores[0] < 0 < scores[-1]
+
+
+@pytest.mark.parametrize(
+    ("backend", "rl", "says"),
+    [
+        ("linear", {"learn_from": "books"}, "unknown learn_from"),
+        ("linear", {"learn_from": "orders", "kl_weight": 0.0}, "above 0"),
+        ("linear", {"learn_from": "orders", "cover": 0.0}, "above 0"),
+        ("tinker", {"learn_from": "orders"}, "hosted service"),
+    ],
+)
+def test_settings_for_learning_from_every_order_are_checked(backend, rl, says):
+    with pytest.raises(ValueError, match=says):
+        Config(backend=backend, rl=RL(**rl))
+
+
 @pytest.mark.parametrize("wrong", [{"advantage": "centered"}, {"warm_samples": 6}, {"warm_samples": -1}])
 def test_settings_for_answers_of_the_warm_start_are_checked(wrong):
     with pytest.raises(ValueError, match="warm_samples"):
@@ -131,6 +172,13 @@ def test_the_learning_rate_can_start_small(tmp_path, monkeypatch):
     monkeypatch.setattr(LinearPolicy, "optim_step", lambda self, lr, norm: rates.append(lr) or step(self, lr, norm))
     _run(tmp_path, Config(steps=6, rl=RL(lr=0.04, ramp=4), eval=Eval(every=10, tasks=8, futures=1)))
     np.testing.assert_allclose(rates, [0.01, 0.02, 0.03, 0.04, 0.04, 0.04])
+
+
+def test_the_learning_rate_can_settle_at_the_end(tmp_path, monkeypatch):
+    rates, step = [], LinearPolicy.optim_step
+    monkeypatch.setattr(LinearPolicy, "optim_step", lambda self, lr, norm: rates.append(lr) or step(self, lr, norm))
+    _run(tmp_path, Config(steps=4, rl=RL(lr=0.04, settle=0.5), eval=Eval(every=10, tasks=8, futures=1)))
+    np.testing.assert_allclose(rates, [0.035, 0.03, 0.025, 0.02])
 
 
 def test_every_look_at_the_same_held_out_set_is_counted_across_runs(tmp_path):

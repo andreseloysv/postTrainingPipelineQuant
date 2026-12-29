@@ -1,0 +1,29 @@
+name = "Qwen3 0.6B, every order graded"
+says = "The same model and market as the run above, but the verifier grades all 49 orders of every window and nothing has to be written in training."
+backend = "mlx"
+seed = 12
+steps = 360
+
+[market]
+futures = 64
+
+[harness]
+max_turns = 2
+
+[rl]
+learn_from = "orders"
+tasks = 18
+lr = 3e-4
+ramp = 10
+settle = 0.3333
+kl_weight = 0.1
+cover = 0.3
+average = 0.9
+
+[warmup]
+demos = 256
+
+[eval]
+every = 40
+tasks = 384
+futures = 16

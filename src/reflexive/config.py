@@ -38,6 +38,9 @@ class Harness:
 
 @dataclass(frozen=True)
 class RL:
+    # "answers": the policy writes some answers to every task and they are compared (GRPO).
+    # "orders": the verifier grades every order on the list and nothing is sampled; see rl/orders.py
+    learn_from: str = "answers"
     tasks: int = 4  # groups per step, one per regime in the arena
     samples: int = 8  # answers per task, compared with each other
     # How many of them the warm start writes. What the policy no longer tries stays in play that way, and
@@ -47,12 +50,15 @@ class RL:
     # Steps until the full rate is reached. The first batches say little, and at full rate they can wipe
     # out a strategy before the policy has learned when it is right.
     ramp: int = 0
+    settle: float = 1.0  # share of the rate that is left at the last step; it falls in a straight line
     temperature: float = 1.0
     # "centered" (Dr. GRPO), "normalized" (GRPO), "leave_one_out" (RLOO) or "softmax"; see rl/grpo.py
     advantage: str = "centered"
     # Charge per nat of KL to the warm start. The warm start is undecided on purpose, so this works as
     # an entropy bonus on the decisions. Without it the policy settles on one strategy for everything.
     kl_weight: float = 0.05
+    # Only for "orders": the same charge for the half of the signal that keeps every good order in play.
+    cover: float = 0.3
     clip_low: float = 0.8
     clip_high: float = 1.28  # DAPO: more room upwards keeps rare good answers alive
     epochs: int = 1
@@ -108,6 +114,12 @@ class Config:
     model: Model = field(default_factory=Model)
 
     def __post_init__(self):
+        if self.rl.learn_from not in ("answers", "orders"):
+            raise ValueError(f"unknown learn_from {self.rl.learn_from!r}; use answers or orders")
+        if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover) <= 0:
+            raise ValueError("learning from every order needs kl_weight and cover above 0")
+        if self.rl.learn_from == "orders" and self.backend == "tinker":
+            raise ValueError("learning from every order is not written for the hosted service yet, use learn_from = answers")
         if self.rl.advantage == "softmax" and self.rl.kl_weight <= 0:
             raise ValueError("softmax credit needs a charge for drifting, set kl_weight above 0")
         if self.rl.warm_samples and self.rl.advantage != "softmax":

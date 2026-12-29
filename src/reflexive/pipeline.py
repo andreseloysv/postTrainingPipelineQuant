@@ -13,14 +13,16 @@ import numpy as np
 from reflexive.config import Config
 from reflexive.env.harness import COMPACTED, SYSTEM, Episode, Order, Turn, describe
 from reflexive.env.tasks import ArenaForge, Forge, Task
-from reflexive.evals.evaluate import Report, Yardsticks, evaluate, yardsticks
+from reflexive.evals.evaluate import Report, Yardsticks, evaluate, order_rewards, yardsticks
 from reflexive.evals.gate import decide
 from reflexive.market.arena import REGIMES, MarketParams, adapt
 from reflexive.market.execution import STRATEGIES
 from reflexive.market.real import EndOfHistory, RealForge
 from reflexive.policy.base import Datum, Loss, Policy
 from reflexive.rl.grpo import advantages, drawn, informative, luck_share, softmax
+from reflexive.rl.orders import GRID, lesson, summary
 from reflexive.rl.rollout import judge, run_episodes
+from reflexive.rl.tree import Aim
 from reflexive.rl.warmup import demonstrations
 from reflexive.store import Store
 
@@ -121,6 +123,7 @@ class Pipeline:
             regimes=REGIMES if self.config.market.source == "arena" else None,
             strategies=STRATEGIES,
             prompts={"full": SYSTEM, "compacted": COMPACTED},
+            orders=[_order(order) for order in GRID] if self.config.rl.learn_from == "orders" else None,
         )
         self._open_market()
         if self.policy.is_language_model:
@@ -197,11 +200,65 @@ class Pipeline:
     # one step -------------------------------------------------------------------------------
 
     def _train_step(self) -> None:
+        with self._stage("forge"):
+            tasks = self.forge.train(self.step, self.config.rl.tasks)
+            self._emit("tasks", tasks=[_task(task) for task in tasks[:_SHOWN_TASKS]])
+        if self.config.rl.learn_from == "orders":
+            self._learn_from_orders(tasks)
+        else:
+            self._learn_from_answers(tasks)
+
+    def _learn_from_orders(self, tasks: list[Task]) -> None:
+        """Every order of the list is graded on every window, and nothing has to be written."""
+        rl = self.config.rl
+        with self._stage("verify"):
+            rewards = order_rewards(tasks, GRID, self.config).T
+        with self._stage("train"):
+            began = time.perf_counter()
+            rng = np.random.default_rng([self.config.seed, self.params.generation, self.step, 5])
+            lessons = [lesson(self.policy, task, row, rng) for task, row in zip(tasks, rewards, strict=True)]
+            for epoch in range(rl.epochs):
+                metrics, now = self.policy.learn(lessons, self._aim())
+                metrics |= self._update()
+                learned = now if epoch == 0 else learned  # what the policy thought before it saw the rewards
+            self._remember()
+            does = [summary(logp, row) for logp, row in zip(learned, rewards, strict=True)]
+            self._emit(
+                "orders",
+                windows=[
+                    {"task": task.id, "rewards": row, "policy": np.exp(logp[0]), "finished": do["finished"]}
+                    for task, row, logp, do in zip(tasks[:_SHOWN_TASKS], rewards, learned, does, strict=False)
+                ],
+            )
+            self._emit(
+                "train",
+                **metrics,
+                **{key: np.mean([do[key] for do in does]) for key in does[0]},
+                groups_used=len(tasks),
+                layers=self.policy.layer_activity(),
+                rollout_seconds=0.0,
+                train_seconds=time.perf_counter() - began,
+            )
+
+    def _aim(self) -> Aim:
+        return Aim(self.config.rl.kl_weight, self.config.rl.cover)
+
+    def _update(self) -> dict[str, float]:
+        """The rate rises over the first steps and may fall towards the end."""
+        rl = self.config.rl
+        rising, falling = min(1.0, self.step / max(rl.ramp, 1)), 1 - (1 - rl.settle) * self.step / self.config.steps
+        return self.policy.optim_step(rl.lr * rising * falling, rl.max_grad_norm)
+
+    def _remember(self) -> None:
+        """A young average looks back over a quarter of its steps. More would drag along the warm start or the
+        market before the last promotion, less would not cover a swing of the policy."""
+        self._averaged += 1
+        past = min(self.config.rl.average, self._averaged / (3 + self._averaged))
+        self._average = self.policy.average(self._average, past)
+
+    def _learn_from_answers(self, tasks: list[Task]) -> None:
         rl = self.config.rl
         own = rl.samples - rl.warm_samples  # the policy writes these answers of a group, the warm start the rest
-        with self._stage("forge"):
-            tasks = self.forge.train(self.step, rl.tasks)
-            self._emit("tasks", tasks=[_task(task) for task in tasks[:_SHOWN_TASKS]])
         with self._stage("rollout"):
             began = time.perf_counter()
             live = self._live_text(tasks)
@@ -248,19 +305,14 @@ class Pipeline:
             metrics: dict[str, float] = {}
             if data:
                 loss = Loss("ppo", rl.clip_low, rl.clip_high)
-                rate = rl.lr * min(1.0, self.step / max(rl.ramp, 1))
                 for _ in range(rl.epochs):
                     metrics = self.policy.forward_backward(data, loss)
-                    metrics |= self.policy.optim_step(rate, rl.max_grad_norm)
+                    metrics |= self._update()
                 if rl.warm_samples:
                     # How much the policy surprises itself is its entropy. Other people's words say nothing about it.
                     words = [turn.completion.logprobs for group in mine for episode in group for turn in episode.turns]
                     metrics["entropy"] = -np.concatenate(words).mean()
-                # A young average looks back over a quarter of its steps. More would drag along the warm
-                # start or the market before the last promotion, less would not cover a swing of the policy.
-                self._averaged += 1
-                past = min(rl.average, self._averaged / (3 + self._averaged))
-                self._average = self.policy.average(self._average, past)
+                self._remember()
             self._emit(
                 "train",
                 **metrics,
