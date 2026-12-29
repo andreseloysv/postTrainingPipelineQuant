@@ -26,7 +26,7 @@ class Choice:
 
 @dataclass(frozen=True)
 class Aim:
-    """What the policy should make of a choice; see `lesson_loss`."""
+    """What the policy should make of a choice; see `choice_loss`."""
 
     charge: float  # reward that one nat of distance from the prior costs
     cover: float  # the same for the part that keeps every good reply in play

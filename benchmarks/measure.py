@@ -1,4 +1,4 @@
-"""The measurements behind docs/design.md. No GPU, at most about a minute each.
+"""The measurements behind docs/design.md. No GPU, at most about a minute each. Only `ways` needs five.
 
 uv run python benchmarks/measure.py words     how few words a decision needs
 uv run python benchmarks/measure.py baseline  how much of a reward is luck
@@ -10,6 +10,7 @@ uv run python benchmarks/measure.py credit    which strategies survive until win
 uv run python benchmarks/measure.py guests    whether a strategy that died out comes back
 uv run python benchmarks/measure.py signal    how clearly the answers of the language model say what is better
 uv run python benchmarks/measure.py drift     what the charge for drifting does
+uv run python benchmarks/measure.py ways      what it brings to grade every order instead of a few answers
 uv run python benchmarks/measure.py regrade   whether the current gate would decide the recorded exams differently
 uv run python benchmarks/measure.py byhand    how long a rule written by hand keeps up with the language model
 uv run python benchmarks/measure.py traps     whether the language model learned to see the traps
@@ -23,6 +24,7 @@ import json
 import sys
 import tempfile
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import cache
 from itertools import product
 from multiprocessing import Pool
@@ -31,7 +33,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from reflexive.config import RL, Config, Eval, Market
+from reflexive import configs
+from reflexive.config import RL, Config, Eval, Market, load
 from reflexive.env.harness import BadCall, Episode, Order, describe, parse
 from reflexive.env.tasks import ArenaForge, Task
 from reflexive.evals.evaluate import order_rewards, placebo, yardsticks
@@ -349,6 +352,44 @@ def drift(seeds: int = 3) -> None:
         print(f"{weight:<6}  {promoted:<10.1f}  {current:+.3f}    {frozen:+.3f}  {entropy:.2f}")
 
 
+WAYS = {
+    "six answers": ("laptop", {}),
+    "every order, fixed charges": ("orders", {"relative": False, "kl_weight": 0.1, "cover": 0.3}),
+    "every order, charges follow the market": ("orders", {}),
+}
+
+
+def _way(job: tuple[str, int]) -> tuple[str, float, float, float, float, float]:
+    """The whole loop with the settings of the language model, but with the fast policy and its learning rate."""
+    way, seed = job
+    name, changes = WAYS[way]
+    settings = load(configs.find(name))
+    settings = replace(settings, backend="linear", seed=seed, rl=replace(settings.rl, lr=0.04, settle=1.0, **changes))
+    store = Store(":memory:")
+    pipeline = Pipeline(settings, store, Path(tempfile.mkdtemp()))
+    pipeline.run()
+    events = store.events(pipeline.run_id)
+    markets = {event["generation"]: event for event in events if event["type"] == "market"}
+    exams = [event for event in events if event["type"] == "eval" and event["step"] and event["generation"] in markets]
+    earned = [exam["score"] / markets[exam["generation"]]["oracle"] for exam in exams if exam["label"] == "checkpoint"]
+    windows = markets[exams[-1]["generation"]]["windows"]
+    out, trap = np.array(exams[-1]["choices"]) == STRATEGIES.index("flat"), np.array(windows["trap"])
+    real = (np.array(windows["regime"]) != REGIMES.index("noise")) & ~trap
+    return way, max(markets), np.mean(earned), np.mean(earned[-3:]), out[trap].mean(), 1 - out[real].mean()
+
+
+def ways(seeds: int = 8) -> None:
+    """The fast policy, 360 steps, taught in three ways: with six answers per window that it writes itself, and with
+    the rewards of every order on the list."""
+    with Pool(4) as pool:
+        rows = pool.map(_way, list(product(WAYS, range(1, seeds + 1))), chunksize=1)
+    print(f"{'':40}{'promotions':>10}{'share of the best possible':>28}{'last three exams':>18}{'out of traps':>14}{'trades setups':>15}")
+    for way in WAYS:
+        own = np.array([row[1:] for row in rows if row[0] == way], float)
+        (promoted, share, late, traps, trades), error = np.nanmean(own, axis=0), own[:, 1].std(ddof=1) / seeds**0.5
+        print(f"{way:40}{promoted:>10.1f}{share:>21.2f} ± {error:.2f}{late:>18.2f}{traps:>14.0%}{trades:>15.0%}")
+
+
 def regrade() -> None:
     """Some recordings are older than some rules of the gate. The rewards of every exam are recorded, so the
     current gate can judge them again. The drift is the one from the recording."""
@@ -473,7 +514,7 @@ def rule() -> None:
 
 
 if __name__ == "__main__":
-    everything = (words, baseline, looks, coins, exam, leak, credit, guests, signal, drift, regrade, byhand, traps, rule)
+    everything = (words, baseline, looks, coins, exam, leak, credit, guests, signal, drift, ways, regrade, byhand, traps, rule)
     measurements = {f.__name__: f for f in everything}
     if len(sys.argv) != 2 or sys.argv[1] not in measurements:
         sys.exit(__doc__)
