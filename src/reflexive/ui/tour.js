@@ -4,11 +4,15 @@ import { caution, era, rivals } from "./state.js";
 
 const first = (events, test) => events.findIndex(test);
 const type = (name) => (event) => event.type === name;
-const authors = ({ model, config: { rl } }) => (rl.warm_samples
-  ? `Every window gets ${rl.samples} answers. ${model} writes ${rl.samples - rl.warm_samples} of them, and the warm start it began with writes the rest, because it still tries every strategy.`
-  : `${model} answers every window ${rl.samples} times.`);
+const authors = ({ model, language_model, config: { rl } }) => {
+  const policy = language_model ? model : "The small policy";
+  return rl.warm_samples
+    ? `Every window gets ${rl.samples} answers. ${policy} writes ${rl.samples - rl.warm_samples} of them. The version it started from writes ${rl.warm_samples === 1 ? "the last one" : "the others"}, because that one still tries every strategy.`
+    : `${policy} answers every window ${rl.samples} times.`;
+};
 
-/** Each stop picks a moment of the run, looks at one station and says what happens there. */
+/** Each stop picks a moment of the run, looks at one station and says what happens there. `part` is the id of the
+ *  section it talks about, if that is not the first one. */
 const STOPS = [
   {
     station: "overview",
@@ -78,6 +82,7 @@ const STOPS = [
       const last = events.findLastIndex(type("gate"));
       return planted >= 0 && last > planted ? last : -1;
     },
+    part: "traps",
     title: (state) => {
       const { traps, real } = caution(state).at(-1);
       return traps.out > real.out + 0.25 ? "It learned to see the traps" : "Traps look like real setups";
@@ -145,7 +150,16 @@ export class Tour {
     this.player.speed = 1;
     this.player.seek(stop.index);
     this.look(stop.station);
-    setTimeout(() => this.open && this.k === k && this.player.next(), 500);
+    this.root.toggleAttribute("data-stays", Boolean(stop.part));
+    setTimeout(() => {
+      if (!this.open || this.k !== k) return;
+      this.player.next();
+      // Where the screen has room for both, the text stays in view while the page moves down to the section.
+      if (stop.part && getComputedStyle(this.root).position === "sticky") {
+        const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+        document.getElementById(stop.part).scrollIntoView({ block: "end", behavior: calm ? "instant" : "smooth" });
+      }
+    }, 500);
     const state = this.player.preview();
     const button = (label, to, primary) =>
       h("button", { type: "button", class: primary ? "button primary" : "button", onclick: () => this.go(to) }, label);

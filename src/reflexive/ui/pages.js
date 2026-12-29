@@ -371,7 +371,7 @@ const views = {
     const careful = new LineChart({ height: 260, label: "Share of the traps and of the real setups in which the policy stays out", onPick: ctx.toStep, names: 148, format: percent });
     const kinds = part();
     const traps = [
-      section("main", "Does it see the traps?", careful.node),
+      h("section", { class: "main", id: "traps" }, h("h3", null, "Does it see the traps?"), careful.node),
       section("side", "Where it stays out", kinds.node, quiet("A trap looks like a real setup and turns against the trade. Only fading volume gives it away, and nothing tells the policy so.")),
     ];
     return {

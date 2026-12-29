@@ -331,6 +331,14 @@ main {
   border-radius: 12px;
   background: var(--panel);
 }
+@media (min-width: 60.01rem) and (min-height: 44rem) {
+  .tour[data-stays] {
+    position: sticky;
+    z-index: 1;
+    top: var(--space-md);
+    box-shadow: 0 0 0 var(--space-md) var(--bg), 0 calc(-1 * var(--space-md)) 0 var(--space-md) var(--bg);
+  }
+}
 .tour footer {
   display: flex;
   flex-wrap: wrap;
