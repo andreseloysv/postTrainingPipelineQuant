@@ -1,5 +1,5 @@
 name = "Qwen3 0.6B, arena"
-says = "A real language model on this Mac: 4-bit weights, LoRA adapters, about 4 GB of memory. The whole run takes about two and a half hours."
+says = "A real language model on this Mac: 4-bit weights, LoRA adapters, about 4 GB of memory. The whole run takes three to four hours."
 backend = "mlx"
 seed = 12
 steps = 360
@@ -13,6 +13,7 @@ max_turns = 2
 [rl]
 tasks = 12
 samples = 6
+warm_samples = 1
 lr = 2e-4
 ramp = 20
 advantage = "softmax"

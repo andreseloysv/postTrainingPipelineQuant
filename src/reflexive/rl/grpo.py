@@ -12,7 +12,9 @@ import numpy as np
 METHODS = ("centered", "normalized", "leave_one_out", "softmax")
 
 
-def advantages(rewards: np.ndarray, method: str = "centered", temperature: float = 0.1) -> np.ndarray:
+def advantages(
+    rewards: np.ndarray, method: str = "centered", temperature: float = 0.1, policy: np.ndarray | None = None
+) -> np.ndarray:
     """[tasks, samples] -> credit per answer; every row sums to zero.
 
     centered       r - mean. Keeps the scale: a window where the choice hardly matters teaches little.
@@ -28,6 +30,11 @@ def advantages(rewards: np.ndarray, method: str = "centered", temperature: float
     `temperature = weight`, softmax is the self-normalised estimate of the gradient of KL(p* || p).
     That one covers everything p* covers, so the answer stays in play. The price: exp() favours
     volatile answers when rewards are noisy, so it needs averaged futures or a high temperature.
+
+    `policy` is needed when the policy did not write all answers itself: log(p / q) for each of them, q
+    being what the group was drawn from (see `drawn`). Credit is then the share that p* gives an answer
+    minus the share that p gives it, both estimated from the same group. So it is zero for every answer
+    once p is p*, whoever wrote it.
     """
     r = np.asarray(rewards, float)
     centered = r - r.mean(axis=1, keepdims=True)
@@ -39,16 +46,37 @@ def advantages(rewards: np.ndarray, method: str = "centered", temperature: float
         n = r.shape[1]
         return centered * n / (n - 1)
     if method == "softmax":
-        weight = np.exp((r - r.max(axis=1, keepdims=True)) / temperature)
-        return r.shape[1] * weight / weight.sum(axis=1, keepdims=True) - 1
+        given = 1 / r.shape[1] if policy is None else softmax(policy)
+        return r.shape[1] * (softmax(r / temperature) - given)
     raise ValueError(f"unknown advantage method {method!r}; use one of {', '.join(METHODS)}")
 
 
-def informative(rewards: np.ndarray, tolerance: float = 1e-6) -> np.ndarray:
-    """Groups where at least two answers scored differently. The rest carry no gradient, so they
+def softmax(z: np.ndarray) -> np.ndarray:
+    """Shares that add up to one in every row."""
+    e = np.exp(z - z.max(axis=1, keepdims=True))
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def drawn(drift: np.ndarray, guests: int) -> np.ndarray:
+    """log(q / p_start) for groups whose last `guests` answers come from the warm start: how much likelier
+    each answer was to get into its group than to be written by the warm start. `drift` is log(p / p_start).
+
+    Answers of the policy alone cannot show what it no longer tries, and what all of them have in common
+    looks free. The warm start still tries everything p* can contain, because p* is made from it. Mixing it
+    in also keeps p_start / q, and with it every weight, below samples / guests: a defensive mixture
+    (Hesterberg 1995; Owen and Zhou, "Safe and effective importance sampling", 2000).
+    """
+    if guests == 0:
+        return drift
+    share = guests / drift.shape[1]
+    return np.logaddexp(np.log(1 - share) + drift, np.log(share))
+
+
+def informative(credit: np.ndarray, tolerance: float = 1e-6) -> np.ndarray:
+    """Groups where at least two answers earned different credit. The rest carry no gradient, so they
     are skipped instead of diluting the batch (DAPO's dynamic sampling)."""
-    r = np.asarray(rewards, float)
-    return (r.max(axis=1) - r.min(axis=1)) > tolerance
+    c = np.asarray(credit, float)
+    return (c.max(axis=1) - c.min(axis=1)) > tolerance
 
 
 def luck_share(rewards: np.ndarray) -> float:

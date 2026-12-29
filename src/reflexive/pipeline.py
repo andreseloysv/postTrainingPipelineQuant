@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from reflexive.config import Config
-from reflexive.env.harness import COMPACTED, SYSTEM, Episode, Order, describe
+from reflexive.env.harness import COMPACTED, SYSTEM, Episode, Order, Turn, describe
 from reflexive.env.tasks import ArenaForge, Forge, Task
 from reflexive.evals.evaluate import Report, Yardsticks, evaluate, yardsticks
 from reflexive.evals.gate import decide
@@ -19,7 +19,7 @@ from reflexive.market.arena import REGIMES, MarketParams, adapt
 from reflexive.market.execution import STRATEGIES
 from reflexive.market.real import EndOfHistory, RealForge
 from reflexive.policy.base import Datum, Loss, Policy
-from reflexive.rl.grpo import advantages, informative, luck_share
+from reflexive.rl.grpo import advantages, drawn, informative, luck_share, softmax
 from reflexive.rl.rollout import judge, run_episodes
 from reflexive.rl.warmup import demonstrations
 from reflexive.store import Store
@@ -198,21 +198,26 @@ class Pipeline:
 
     def _train_step(self) -> None:
         rl = self.config.rl
+        own = rl.samples - rl.warm_samples  # the policy writes these answers of a group, the warm start the rest
         with self._stage("forge"):
             tasks = self.forge.train(self.step, rl.tasks)
             self._emit("tasks", tasks=[_task(task) for task in tasks[:_SHOWN_TASKS]])
         with self._stage("rollout"):
             began = time.perf_counter()
-            groups = run_episodes(self.policy, tasks, rl.samples, self.config, rl.temperature, self._live_text(tasks))
+            live = self._live_text(tasks)
+            mine = run_episodes(self.policy, tasks, own, self.config, rl.temperature, live)
+            groups = [[*a, *b] for a, b in zip(mine, self._guests(tasks, own, live), strict=True)]
             rollout_seconds = time.perf_counter() - began
         with self._stage("verify"):
             verdicts = [[judge(episode, self.config) for episode in group] for group in groups]
             rewards = np.array([[v.reward for v in row] for row in verdicts])
-            drift, kl = self._drift(groups)
-            penalty = rl.kl_weight * drift
+            drift = self._drift(groups)
+            mixed = drawn(drift, rl.warm_samples)
+            penalty = rl.kl_weight * mixed
             value = rewards - penalty
-            credit = advantages(value, rl.advantage, rl.kl_weight)
-            finished = np.mean([episode.order is not None for group in groups for episode in group])
+            credit = advantages(value, rl.advantage, rl.kl_weight, drift - mixed)
+            share = softmax(value / rl.kl_weight) if rl.advantage == "softmax" else None
+            finished = np.mean([episode.order is not None for group in mine for episode in group])
             self._emit(
                 "episodes",
                 finished=finished,
@@ -222,6 +227,8 @@ class Pipeline:
                         "mean": value[i].mean(),
                         "samples": [
                             _sample(groups[i][j], verdicts[i][j], penalty[i, j], credit[i, j])
+                            | ({} if share is None else {"share": share[i, j]})
+                            | ({"guest": True} if j >= own else {})
                             for j in range(min(rl.samples, _SHOWN_ANSWERS))
                         ],
                     }
@@ -229,9 +236,9 @@ class Pipeline:
                 ],
             )
         with self._stage("train"):
-            keep = informative(value)
+            keep = informative(credit)
             data = [
-                Datum(turn.context, turn.completion.tokens, turn.completion.logprobs, float(credit[i, j]))
+                _datum(turn, credit[i, j])
                 for i, group in enumerate(groups)
                 if keep[i]
                 for j, episode in enumerate(group)
@@ -245,6 +252,10 @@ class Pipeline:
                 for _ in range(rl.epochs):
                     metrics = self.policy.forward_backward(data, loss)
                     metrics |= self.policy.optim_step(rate, rl.max_grad_norm)
+                if rl.warm_samples:
+                    # How much the policy surprises itself is its entropy. Other people's words say nothing about it.
+                    words = [turn.completion.logprobs for group in mine for episode in group for turn in episode.turns]
+                    metrics["entropy"] = -np.concatenate(words).mean()
                 # A young average looks back over a quarter of its steps. More would drag along the warm
                 # start or the market before the last promotion, less would not cover a swing of the policy.
                 self._averaged += 1
@@ -253,29 +264,40 @@ class Pipeline:
             self._emit(
                 "train",
                 **metrics,
-                reward=rewards.mean(),
+                reward=rewards[:, :own].mean(),
                 finished=finished,
-                backtests=np.mean([episode.backtests for group in groups for episode in group]),
-                luck=luck_share(rewards),
-                kl=kl,
+                backtests=np.mean([episode.backtests for group in mine for episode in group]),
+                luck=luck_share(rewards[:, :own]),
+                kl=_per_reply(drift[:, :own], mine),
                 groups_used=int(keep.sum()),
                 layers=self.policy.layer_activity(),
                 rollout_seconds=rollout_seconds,
                 train_seconds=time.perf_counter() - began,
             )
 
-    def _drift(self, groups: list[list[Episode]]) -> tuple[np.ndarray, float]:
-        """How many nats likelier the policy was to write each episode than the warm start is, and the
-        mean per reply."""
+    def _guests(self, tasks: list[Task], first: int, on_turn) -> list[list[Episode]]:
+        """Answers of the warm start to the same tasks. An update starts from the probabilities that the policy
+        in training gives an answer. Its own answers come with them, for these they are looked up."""
+        rl = self.config.rl
+        if rl.warm_samples == 0:
+            return [[] for _ in tasks]
+        with self._acting_as(self._warm):
+            groups = run_episodes(self.policy, tasks, rl.warm_samples, self.config, rl.temperature, on_turn, first)
+        turns = [turn for group in groups for episode in group for turn in episode.turns]
+        now = self.policy.logprobs([_datum(turn) for turn in turns])
+        for turn, logprobs in zip(turns, now, strict=True):
+            turn.completion = replace(turn.completion, logprobs=logprobs)
+        return groups
+
+    def _drift(self, groups: list[list[Episode]]) -> np.ndarray:
+        """How many nats likelier the policy is to write each episode than the warm start."""
         turns = [(i, j, turn) for i, group in enumerate(groups) for j, e in enumerate(group) for turn in e.turns]
         with self._acting_as(self._warm):
-            start = self.policy.logprobs(
-                [Datum(t.context, t.completion.tokens, t.completion.logprobs, 0.0) for *_, t in turns]
-            )
+            start = self.policy.logprobs([_datum(turn) for *_, turn in turns])
         drift = np.zeros((len(groups), len(groups[0])))
         for (i, j, turn), before in zip(turns, start, strict=True):
             drift[i, j] += sum(turn.completion.logprobs) - sum(before)
-        return drift, float(drift.sum() / len(turns))
+        return drift
 
     def _live_text(self, tasks: list[Task]):
         index = {task.id: i for i, task in enumerate(tasks)}
@@ -315,7 +337,8 @@ class Pipeline:
         with self._stage("gate"):
             report = evaluate(self.policy, self.held_out, self.config, seed=self.step)
             # The exam's own answers: training batches come from newer weights than the average examined here.
-            _, drift = self._drift([[episode] for episode in report.episodes])
+            answers = [[episode] for episode in report.episodes]
+            drift = _per_reply(self._drift(answers), answers)
             exam = self.forge.exam(self.held_out)
             looks = self.store.look(self.run_id, exam, self.step, report.score, report.sharpe)
             decision = decide(report, self.champion_rewards, self.marks.fixed_rewards, looks, drift, self.config.eval)
@@ -369,6 +392,14 @@ class Pipeline:
         regimes = np.array([task.regime for task in self.held_out])
         share = [report.rewards[regimes == k].mean() / max(best[regimes == k].mean(), 1e-6) for k in range(3)]
         return np.clip(share, 0, 1)
+
+
+def _datum(turn: Turn, credit: float = 0.0) -> Datum:
+    return Datum(turn.context, turn.completion.tokens, turn.completion.logprobs, float(credit))
+
+
+def _per_reply(drift: np.ndarray, groups: list[list[Episode]]) -> float:
+    return float(drift.sum() / sum(len(episode.turns) for group in groups for episode in group))
 
 
 # what the interface needs to draw -----------------------------------------------------------

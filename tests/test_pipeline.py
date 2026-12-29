@@ -5,7 +5,7 @@ import threading
 import numpy as np
 import pytest
 
-from reflexive.config import RL, Config, Eval, load
+from reflexive.config import RL, Config, Eval, Market, load
 from reflexive.evals.evaluate import evaluate
 from reflexive.pipeline import Pipeline
 from reflexive.policy.linear import LinearPolicy
@@ -38,6 +38,53 @@ def test_the_loop_learns_promotes_and_the_market_answers(tmp_path):
     assert markets[1]["oracle"] < markets[0]["oracle"]
     assert (tmp_path / promoted[0]["checkpoint"] / "linear.json").exists()
     assert str(tmp_path) not in str(events), "recordings get published and must not name folders of this computer"
+
+
+def test_the_warm_start_writes_some_answers_and_the_policy_learns_from_them(tmp_path):
+    rl = RL(tasks=4, samples=6, warm_samples=2, lr=0.04, advantage="softmax", kl_weight=0.1)
+    pipeline = Pipeline(Config(rl=rl, eval=Eval(tasks=24, futures=1)), Store(tmp_path / "test.db"), tmp_path)
+    pipeline._prepare()
+    policy, batches, now = pipeline.policy, [], {}
+    # a policy that has made up its mind, unlike the warm start
+    policy._w["strategy"][3] += 40 * np.eye(10)[0]
+    learn = policy.forward_backward
+
+    def watched(data, loss):
+        batches.append(data)
+        now["logprobs"] = policy.logprobs(data)
+        return learn(data, loss)
+
+    policy.forward_backward = watched
+    pipeline._train_step()
+    events = {event["type"]: event for event in pipeline.store.events(pipeline.run_id)}
+    groups = [group["samples"] for group in events["episodes"]["groups"]]
+    assert [[bool(s.get("guest")) for s in group] for group in groups] == [[False] * 4 + [True] * 2] * 4
+    flat = np.array([['"flat"' in s["turns"][0]["text"] for s in group] for group in groups])
+    assert flat[:, :4].all()
+    assert not flat[:, 4:].all(), "the warm start tries what the policy has given up"
+    for datum, logprobs in zip(batches[0], now["logprobs"], strict=True):
+        np.testing.assert_allclose(datum.logprobs, logprobs, err_msg="an update starts from the policy in training")
+    for group in groups:
+        assert sum(s["share"] for s in group) == pytest.approx(1, abs=1e-3)
+        assert sum(s["advantage"] for s in group) == pytest.approx(0, abs=1e-3)
+    own = [s for group in groups for s in group if not s.get("guest")]
+    train = events["train"]
+    assert train["reward"] == pytest.approx(np.mean([s["reward"] for s in own]), abs=1e-3)
+    assert train["finished"] == pytest.approx(np.mean([s["order"] is not None for s in own]), abs=1e-3)
+
+
+def test_the_loop_also_learns_with_answers_of_the_warm_start(tmp_path):
+    rl = RL(lr=0.04, tasks=8, samples=6, warm_samples=1, advantage="softmax", kl_weight=0.1)
+    config = Config(seed=1, steps=60, market=Market(futures=16), rl=rl, eval=Eval(every=20, tasks=64, futures=4))
+    store, pipeline, _ = _run(tmp_path, config)
+    scores = [event["score"] for event in store.events(pipeline.run_id) if event["type"] == "eval"]
+    assert scores[0] < 0 < max(scores[1:])
+
+
+@pytest.mark.parametrize("wrong", [{"advantage": "centered"}, {"warm_samples": 6}, {"warm_samples": -1}])
+def test_settings_for_answers_of_the_warm_start_are_checked(wrong):
+    with pytest.raises(ValueError, match="warm_samples"):
+        Config(rl=RL(**{"samples": 6, "warm_samples": 1, "advantage": "softmax", **wrong}))
 
 
 def test_a_rejected_checkpoint_changes_nothing(tmp_path):

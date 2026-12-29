@@ -9,7 +9,7 @@ from reflexive.evals.stats import best_of_luck, deflated_sharpe, paired_gain, sh
 from reflexive.market.arena import MarketParams
 from reflexive.policy.base import Datum, Loss
 from reflexive.policy.linear import LinearPolicy
-from reflexive.rl.grpo import METHODS, advantages, informative, luck_share, ppo_token_loss
+from reflexive.rl.grpo import METHODS, advantages, drawn, informative, luck_share, ppo_token_loss
 from reflexive.rl.rollout import run_episodes
 
 @pytest.fixture
@@ -37,20 +37,40 @@ def test_leave_one_out_matches_its_definition(rng):
 EARNS = np.array([[0.3, -1.0, 0.2, 0.0], [-0.2, 0.4, -0.6, 0.0], [-0.1, -1.5, 0.3, 0.0], [-0.3, -0.4, -0.3, 0.0]])
 
 
-def _step(p, method, weight, samples, rng):
+def _credit(picks, p, method, weight, guests=0):
+    """Credit for these answers to the four states. The warm start tries every strategy equally often."""
+    drift = np.log(p[picks] / 0.25)
+    mixed = drawn(drift, guests)
+    value = np.take_along_axis(EARNS, picks, axis=1) - weight * mixed
+    return advantages(value, method, weight, drift - mixed)
+
+
+def _step(p, method, weight, samples, rng, guests=0):
     """Policy gradient for one opinion `p` about all states, as credit assigns it."""
-    picks = rng.choice(4, (4, samples), p=p)
-    value = np.take_along_axis(EARNS, picks, axis=1) - weight * np.log(p[picks] / 0.25)
-    credit = advantages(value, method, weight)
+    picks = np.hstack([rng.choice(4, (4, samples - guests), p=p), rng.choice(4, (4, guests))])
+    credit = _credit(picks, p, method, weight, guests)
     return np.array([(credit * ((picks == a) - p[a])).mean() for a in range(4)])
 
 
-def test_softmax_credit_points_at_the_best_policy_under_the_charge():
-    p, weight = np.array([0.4, 0.05, 0.25, 0.3]), 0.2
+def _best(weight):
+    """The best policy under the charge for drifting, one row per state."""
     best = np.exp(EARNS / weight)
-    best /= best.sum(axis=1, keepdims=True)
-    step = _step(p, "softmax", weight, 200_000, np.random.default_rng(0))
-    np.testing.assert_allclose(step, best.mean(axis=0) - p, atol=0.01)
+    return best / best.sum(axis=1, keepdims=True)
+
+
+@pytest.mark.parametrize("guests", [0, 40_000])
+def test_softmax_credit_points_at_the_best_policy_under_the_charge(guests):
+    p, weight = np.array([0.4, 0.05, 0.25, 0.3]), 0.2
+    step = _step(p, "softmax", weight, 200_000, np.random.default_rng(0), guests)
+    np.testing.assert_allclose(step, _best(weight).mean(axis=0) - p, atol=0.01)
+
+
+@pytest.mark.parametrize("guests", [0, 1, 3])
+def test_the_best_policy_gets_no_credit_whoever_wrote_the_answers(guests, rng):
+    drift = np.log(_best(0.2)[1] / 0.25)[None]  # all four answers to the second state, once each
+    mixed = drawn(drift, guests)
+    credit = advantages(EARNS[1:2] - 0.2 * mixed, "softmax", 0.2, drift - mixed)
+    np.testing.assert_allclose(credit, 0, atol=1e-9)
 
 
 @pytest.mark.parametrize(("method", "survives"), [("centered", False), ("softmax", True)])
@@ -61,6 +81,32 @@ def test_what_happens_to_a_strategy_that_is_rarely_right_before_states_can_be_to
         z += 2 * _step(p, method, 0.1, 256, rng)
     assert (p[1] > 0.2) == survives
     assert (p[1] < 0.02) != survives
+
+
+@pytest.mark.parametrize(("guests", "returns"), [(0, False), (1, True)])
+def test_a_strategy_nobody_tries_any_more_returns_with_one_answer_of_the_warm_start(guests, returns):
+    rng, z = np.random.default_rng(0), np.log([0.6, 1e-6, 0.1, 0.3])
+    for _ in range(1500):
+        p = np.exp(z) / np.exp(z).sum()
+        z += _step(p, "softmax", 0.1, 6, rng, guests)
+    assert (p[1] > 0.1) == returns
+    assert (p[1] < 1e-4) != returns
+
+
+def test_a_habit_that_all_answers_share_has_a_price_next_to_the_warm_start():
+    rewards, habit = np.full((1, 6), 0.3), np.full((1, 6), 20.0)
+    np.testing.assert_allclose(advantages(rewards - 0.1 * habit, "softmax", 0.1), 0, atol=1e-9)
+    habit[0, -1] = 0.0  # the last answer comes from the warm start, which does not have the habit
+    mixed = drawn(habit, 1)
+    credit = advantages(rewards - 0.1 * mixed, "softmax", 0.1, habit - mixed)
+    assert credit[0, -1] > 5
+    assert (credit[0, :-1] < -1).all()
+
+
+def test_no_answer_of_the_warm_start_weighs_more_than_its_share_allows():
+    unheard_of = np.full((1, 6), -50.0)  # the policy would practically never write any of these
+    np.testing.assert_allclose(drawn(unheard_of, 1), np.log(1 / 6))
+    assert drawn(unheard_of, 0) is unheard_of
 
 
 def test_groups_without_a_difference_are_skipped():

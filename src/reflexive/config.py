@@ -40,6 +40,9 @@ class Harness:
 class RL:
     tasks: int = 4  # groups per step, one per regime in the arena
     samples: int = 8  # answers per task, compared with each other
+    # How many of them the warm start writes. What the policy no longer tries stays in play that way, and
+    # habits that all of its own answers share get a price. Needs softmax credit; see rl/grpo.py
+    warm_samples: int = 0
     lr: float = 2e-4
     # Steps until the full rate is reached. The first batches say little, and at full rate they can wipe
     # out a strategy before the policy has learned when it is right.
@@ -107,6 +110,10 @@ class Config:
     def __post_init__(self):
         if self.rl.advantage == "softmax" and self.rl.kl_weight <= 0:
             raise ValueError("softmax credit needs a charge for drifting, set kl_weight above 0")
+        if self.rl.warm_samples and self.rl.advantage != "softmax":
+            raise ValueError("answers of the warm start (warm_samples) need softmax credit")
+        if not 0 <= self.rl.warm_samples < self.rl.samples:
+            raise ValueError("warm_samples must leave at least one of the samples to the policy")
         if self.market.source == "real" and self.backend != "linear" and self.market.judge_from <= self.model.released:
             raise ValueError(
                 f"judge_from is {self.market.judge_from}, but {self.model.repo} was released on {self.model.released} "

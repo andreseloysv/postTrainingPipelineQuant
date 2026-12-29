@@ -28,8 +28,11 @@ def run_episodes(
     config: Config,
     temperature: float,
     on_turn: OnTurn | None = None,
+    first: int = 0,
 ) -> list[list[Episode]]:
-    groups = [[Episode(task, s, config.harness.max_turns) for s in range(samples)] for task in tasks]
+    """`samples` answers to every task, numbered from `first`."""
+    numbers = range(first, first + samples)
+    groups = [[Episode(task, s, config.harness.max_turns) for s in numbers] for task in tasks]
     open_ = []
     for group in groups:
         for episode in group:

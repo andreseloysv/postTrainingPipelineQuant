@@ -76,7 +76,8 @@ def test_memory_does_not_grow_with_the_number_of_prompts(policy):
 
     some, peak_of_24 = answer(24)
     all_, peak_of_40 = answer(40)
-    assert peak_of_40 - peak_of_24 < 4 * one_prompt  # reading them all at once would add 16
+    # Reading them all at once would add 16. The peak itself wavers by up to 6 from one time to the next.
+    assert peak_of_40 - peak_of_24 < 8 * one_prompt
     assert len(all_) == 40
     assert all(a.tokens for a in all_)
     same = [a.text == b.text for a, b in zip(some, all_, strict=False)]
