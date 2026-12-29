@@ -281,6 +281,15 @@ comparison, and an undecided policy earns most by staying out. The first version
 traps, and of a third of the real setups, too. Now both charges are a share of what the best order of a window earns in
 the training windows of the current market.
 
+| Fast policy, 360 steps, seeds 1 to 8   | Promotions | Of the best possible | Out of the traps | Trades real setups |
+| -------------------------------------- | ---------- | -------------------- | ---------------- | ------------------ |
+| six answers per window                 | 1.8        | 34% ± 1              | 75%              | 89%                |
+| every order, fixed charges             | 1.9        | 44% ± 1              | 93%              | 66%                |
+| every order, charges follow the market | 2.1        | 51% ± 1              | 89%              | 77%                |
+
+*(measure: ways)* The third column is the reward as a share of what the market of the exam allows, on average over all
+nine exams. Each row beats the one above it on all eight seeds. The last two columns belong to the last exam.
+
 ## 5. The gate
 
 A checkpoint becomes champion only if it passes all six checks:
