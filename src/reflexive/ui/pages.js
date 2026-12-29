@@ -647,7 +647,7 @@ function pulled({ rewards, policy, pays, stays }, { charge, cover }, { orders, s
       name === "flat" ? "flat, stay out" : name, ...columns.map((column) => percent(column[k])),
     ])),
     quiet("The model is pulled towards both columns on the right, half and half. “Pays here” asks what would earn most. “Stays in play” is more patient: it keeps every strategy that was right in some window, so that none is lost before the model has learned when to use it."),
-    quiet(`An order without is_done fails with −1, and the model has to find that out as well. Leaving the undecided start costs ${plain(charge)} per nat in the first column and ${plain(cover)} in the second.${config.rl.relative ? " Both prices follow what the best orders earn in this market, so a harder market does not make the model give up." : ""}`),
+    quiet(`An order without is_done fails, and the model has to find that out as well. Leaving the undecided start costs ${plain(charge)} per nat in the first column and ${plain(cover)} in the second.${config.rl.relative ? " Both prices follow what the best orders earn in this market, so a harder market does not make the model give up." : ""}`),
   ];
 }
 

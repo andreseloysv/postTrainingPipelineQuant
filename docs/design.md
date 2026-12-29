@@ -414,7 +414,47 @@ out. With a hundred sizes to learn, the model carried their digits over to that 
 it, because the lesson did not look there. The exam did, where the model writes every word itself, and the gate refused
 these checkpoints. Now the lesson says which words may follow there.
 
-MODEL_PART
+**The language model, with two seeds.** Four runs with 160 steps and 1,201 orders, in a market where a full position is
+36% of a bar's volume. All exams charge the real costs. The runs only differ in whether real orders correct the replay:
+
+| 160 steps                     | Seed 12, learns the gap | Seed 12, trusts the replay | Seed 11, learns the gap | Seed 11, trusts the replay |
+| ----------------------------- | ----------------------- | -------------------------- | ----------------------- | -------------------------- |
+| promotions                    | 2                       | 1                          | 4                       | 2                          |
+| last exam, reward             | +0.036                  | −0.012                     | +0.033                  | −0.062                     |
+| of the best possible          | 50%                     | −9%                        | 56%                     | −98%                       |
+| out of the traps, last exam   | 98%                     | 87%                        | 99%                     | 98%                        |
+| trades real setups, last exam | 49%                     | 82%                        | 61%                     | 73%                        |
+| orders finished, from step 40 | 100%                    | 100%                       | 100%                    | 100%                       |
+
+Every run takes its exams in its own latest market. So the last champions also traded the same 384 windows, in three
+markets. This is what the one that learned the gap earns more than the other:
+
+| Market                                         | Seed 12        | Seed 11        |
+| ---------------------------------------------- | -------------- | -------------- |
+| the last one of the run that learns the gap    | +0.029 ± 0.007 | +0.028 ± 0.006 |
+| the last one of the run that trusts the replay | +0.018 ± 0.006 | +0.007 ± 0.003 |
+| the first one                                  | −0.021 ± 0.008 | −0.022 ± 0.007 |
+
+In the first row, the hardest markets, the champion that learned the gap earns +0.033 and +0.024. The other one breaks
+even, with +0.004 ± 0.009 and −0.003 ± 0.007. It comes from step 40 with seed 12 and from step 80 with seed 11, because
+the gate refused everything after that.
+
+**The replay promises more and more while the results get worse.** After its only promotion the run with seed 12 stayed
+in one market. Over the next three times 40 steps the replay promised it +0.02, +0.04 and +0.08 per window. The exams
+with the real costs said +0.05, 0.00 and −0.01, and the gate refused all three. The loss comes from range markets. The
+strategy for them trades most often and pays the hidden cost each time. A good size there is 0.2, this model takes 0.35.
+In its last two exams it loses 0.18 and 0.30 per window there. With the learned gap the model first stays out of range
+markets, and comes back to them later.
+
+**It pays to be careful only where it is hard.** In the first market the order is reversed. Both champions come there
+from harder ones, and the one that learned the gap has become more careful: it trades 39 and 40% of the real setups, the
+other one 73 and 67%.
+
+After the first 18 real orders the learned cost is wrong by 7 and 8%, and by 6 to 11% over the rest of these runs.
+
+The same seed does not give the same run twice. An earlier attempt with seed 12 and the learned gap was cut off at step
+145 by an empty battery, after three promotions. In the same three comparisons its champion was ahead by 0.047 ± 0.007
+and 0.016 ± 0.006, and behind by 0.020 ± 0.007.
 
 What this does not show:
 
@@ -423,6 +463,7 @@ What this does not show:
   price runs away have nothing to do with that.
 - What the order does to the prices after it. In the arena they stay as they were until the next promotion.
 - What the lesson costs. Only a large order shows what a large order does to the price, and in the arena it is free.
+- What more steps bring. These runs stopped after 160.
 
 ## 5. The gate
 

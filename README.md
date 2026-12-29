@@ -24,14 +24,14 @@ uv run reflexive
 
 The page opens with a recorded run of the real model. *Guided tour* explains it in a few minutes. *New run* starts one:
 
-| Run      | What learns                           | Prices                      | Takes                                    |
-| -------- | ------------------------------------- | --------------------------- | ---------------------------------------- |
-| `fast`   | five softmax heads, no language model | synthetic                   | 10 seconds                               |
-| `laptop` | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                   | 3 to 4 hours, about 4 GB of memory       |
-| `orders` | the same, with every order graded     | synthetic                   | 40 to 55 minutes, about 4 GB of memory   |
-| `fills`  | the same, corrected by real orders    | synthetic, with hidden costs | FILLS_TIME |
-| `real`   | five softmax heads                    | Binance, five coins, hourly | 20 seconds, the first time a minute more |
-| `gpu`    | Qwen3.5 4B on a training service      | Binance, five coins, hourly | billed by the service                    |
+| Run      | What learns                           | Prices                       | Takes                                    |
+| -------- | ------------------------------------- | ---------------------------- | ---------------------------------------- |
+| `fast`   | five softmax heads, no language model | synthetic                    | 10 seconds                               |
+| `laptop` | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                    | 3 to 4 hours, about 4 GB of memory       |
+| `orders` | the same, with every order graded     | synthetic                    | 40 to 55 minutes, about 4 GB of memory   |
+| `fills`  | the same, corrected by real orders    | synthetic, with hidden costs | 1 to 2 hours, about 5 GB of memory       |
+| `real`   | five softmax heads                    | Binance, five coins, hourly  | 20 seconds, the first time a minute more |
+| `gpu`    | Qwen3.5 4B on a training service      | Binance, five coins, hourly  | billed by the service                    |
 
 The same in a terminal: `uv run reflexive run fast`. Every run is one small TOML file in
 [configs](src/reflexive/configs), and your own file works too: `uv run reflexive run my.toml`.
@@ -122,6 +122,20 @@ After two promotions it stops getting better. By then it earns 83% and 88% of wh
 order for every combination of words in the snapshot, and the gate cannot tell the rest from luck. It is also more
 careful: it leaves out a quarter to a third of the real setups.
 [How it works and what it cannot do](docs/design.md#4-learning).
+
+**What a replay cannot see.** Prices that are played again never saw the order, so what a large order does to the price
+is missing. In the run `fills` the market hides such a cost. One order per window is really placed there, and what it
+earns less than its own replay teaches the missing cost, to within 8% after 18 orders. The model was trained with this
+correction and without it. Then the last champions traded the same windows with the real costs:
+
+| Hardest market of each seed | Learned the missing cost | Trusted the replay |
+| --------------------------- | ------------------------ | ------------------ |
+| seed 12                     | **+0.033** ± 0.005       | +0.004 ± 0.009     |
+| seed 11                     | **+0.024** ± 0.004       | −0.003 ± 0.007     |
+
+The replay kept telling the second model that it was getting better, while its results with the real costs got worse.
+In the first, easy market it is ahead by 0.02 with both seeds, because the other one has become more careful by then.
+[How it works and when it matters](docs/design.md#what-the-replay-misses).
 
 The page has the older runs as well. Before the change, seed 11 was promoted at step 60 with +0.189, fell to −0.076 in
 the new market and was back at +0.100 after 240 steps. The fast policy goes through the same loop in ten seconds. It is
