@@ -223,6 +223,9 @@ details .scroll {
 .board {
   min-width: 640px;
 }
+.board colgroup:first-child col {
+  width: 60px; /* "lookback" is wider than a number */
+}
 .board thead th {
   padding-left: 0;
 }

@@ -327,7 +327,7 @@ const views = {
         earned.textContent = each ? `every cell holds ${each} sizes and shows the best, the best order is outlined` : "the best one is outlined";
         wanted.textContent = each ? "all sizes of a cell together, outlined: what it would place in an exam" : "outlined: what it would place in an exam";
         heading.textContent = `Window ${i + 1}${revealed && tasks[i].regime ? `, ${windowName(tasks[i], i, true)}` : ""}`;
-        const columns = each ? (size) => `to ${size}` : String;
+        const columns = each ? (size) => `≤ ${size}` : String;
         rewards.show([window, run], () => board(run.orders, window?.rewards, { marked: best?.cell, both: true, full: 0.4, format: signed, columns }));
         chances.show([window, run], () => board(run.orders, window?.policy, { marked: own?.cell, full: 0.25, format: percent, columns }));
         gap.update(state);
