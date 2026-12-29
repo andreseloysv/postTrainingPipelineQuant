@@ -12,7 +12,14 @@ const $ = (id) => document.getElementById(id);
 
 await document.fonts.load("400 16px Inter").catch(() => {});
 
-const world = new World($("canvas"));
+/** Null where the browser has no WebGL, for example on a remote desktop. Then only the 3D figure is missing. */
+const world = (() => {
+  try {
+    return new World($("canvas"));
+  } catch {
+    return null;
+  }
+})();
 const source = await new Source().open();
 let station = null;
 let unfollow = null;
@@ -34,11 +41,11 @@ const page = new Page($("head"), $("body"), ctx);
 
 const player = new Player({
   onEvent: (event, state) => {
-    if (world.awake) world.react(event, state, player.speed);
+    if (world?.awake) world.react(event, state, player.speed);
     refresh();
   },
   onJump: (state) => {
-    if (world.awake) world.show(state);
+    if (world?.awake) world.show(state);
     refresh();
   },
   onChange: () => refresh(),
@@ -78,7 +85,7 @@ const canvas = $("canvas");
 const tip = $("tip");
 let shown = null;
 
-const labels = new Labels(world, $("tags"), STATIONS.slice(1), (key, ...text) =>
+const labels = world && new Labels(world, $("tags"), STATIONS.slice(1), (key, ...text) =>
   h("button", { type: "button", tabindex: -1, onclick: () => look(key) }, text));
 
 function arrange(figure) {
@@ -92,7 +99,7 @@ function arrange(figure) {
 }
 
 // It sleeps while nobody can see it: on the flat pages, and when the page is scrolled past it.
-new IntersectionObserver(([{ isIntersecting }]) => (isIntersecting ? world.wake(player.state) : world.sleep())).observe($("figure"));
+if (world) new IntersectionObserver(([{ isIntersecting }]) => (isIntersecting ? world.wake(player.state) : world.sleep())).observe($("figure"));
 
 canvas.addEventListener("pointermove", ({ offsetX, offsetY, buttons }) => {
   const under = buttons ? null : world.pick(offsetX, offsetY);
@@ -111,7 +118,7 @@ canvas.addEventListener("click", ({ offsetX, offsetY }) => {
 
 function hideTip() {
   tip.hidden = true;
-  labels.mark(null);
+  labels?.mark(null);
 }
 
 // playback --------------------------------------------------------------------------------------
@@ -150,7 +157,7 @@ function draw() {
   tabs.forEach((tab, i) => say(tab, stationName(...STATIONS[i], state.run)));
   page.show(station, state);
   $("page").toggleAttribute("data-empty", !player.events.length);
-  arrange(player.events.length ? page.figure : null);
+  arrange(world && player.events.length ? page.figure : null);
   strip.draw(state.step);
   const paused = !player.playing || (player.atEnd && !player.live);
   playButton.innerHTML = paused ? PLAY : PAUSE;
@@ -159,8 +166,8 @@ function draw() {
   liveButton.hidden = !unfollow || player.live;
   const now = state.market ? era(state.market.generation, state.market.calendar) : "";
   output.replaceChildren(h("b", null, `Step ${state.step} of ${strip.steps}`), now);
-  labels.show(state);
-  world.write(now, state.run ? note(state) : "");
+  labels?.show(state);
+  world?.write(now, state.run ? note(state) : "");
   showNotice(state);
 }
 
