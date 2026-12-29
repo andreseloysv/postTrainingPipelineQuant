@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from reflexive.config import RL, Config, Eval, Market
-from reflexive.env.harness import Episode, Order
+from reflexive.env.harness import Episode
 from reflexive.env.tasks import ArenaForge
 from reflexive.evals.evaluate import grade
 from reflexive.market.arena import MarketParams

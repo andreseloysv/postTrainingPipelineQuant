@@ -1,5 +1,5 @@
-"""The measurements behind docs/design.md. No GPU, at most about a minute each. Only `reader` needs two minutes
-and `ways` five.
+"""The measurements behind docs/design.md. No GPU, at most about a minute each. Only `reader` needs two minutes,
+`ways` five, `large` and `sizes` seven.
 
 uv run python benchmarks/measure.py words     how few words a decision needs
 uv run python benchmarks/measure.py baseline  how much of a reward is luck
@@ -12,6 +12,9 @@ uv run python benchmarks/measure.py guests    whether a strategy that died out c
 uv run python benchmarks/measure.py signal    how clearly the answers of the language model say what is better
 uv run python benchmarks/measure.py drift     what the charge for drifting does
 uv run python benchmarks/measure.py ways      what it brings to grade every order instead of a few answers
+uv run python benchmarks/measure.py fills     how many real orders show what the replay misses
+uv run python benchmarks/measure.py large     what it costs to trust the replay when orders are large
+uv run python benchmarks/measure.py sizes     what a list with more sizes brings
 uv run python benchmarks/measure.py reader    how much of what its words allow the language model earns
 uv run python benchmarks/measure.py regrade   whether the current gate would decide the recorded exams differently
 uv run python benchmarks/measure.py byhand    how long a rule written by hand keeps up with the language model
@@ -35,11 +38,12 @@ from types import SimpleNamespace
 
 import numpy as np
 
+import reflexive.pipeline
 from reflexive import configs
 from reflexive.config import RL, Config, Eval, Market, load
 from reflexive.env.harness import BadCall, Episode, Order, describe, parse
 from reflexive.env.tasks import ArenaForge, Task
-from reflexive.evals.evaluate import grade, placebo, yardsticks
+from reflexive.evals.evaluate import evaluate, grade, placebo, yardsticks
 from reflexive.evals.gate import decide
 from reflexive.evals.stats import deflated_sharpe, paired_gain, per_moment, sharpe
 from reflexive.market.arena import REGIMES, MarketParams
@@ -48,8 +52,9 @@ from reflexive.market.features import FEATURES, WORDS
 from reflexive.market.real import RealForge
 from reflexive.pipeline import Pipeline
 from reflexive.policy.linear import LinearPolicy
+from reflexive.rl.gap import Gap
 from reflexive.rl.grpo import advantages, drawn, luck_share, softmax
-from reflexive.rl.orders import BOARD
+from reflexive.rl.orders import BOARD, order_list
 from reflexive.rl.rollout import judge, run_episodes
 from reflexive.rl.warmup import LOOKBACKS
 from reflexive.server import PAGE
@@ -393,6 +398,86 @@ def ways(seeds: int = 8) -> None:
         print(f"{way:40}{promoted:>10.1f}{share:>21.2f} ± {error:.2f}{late:>18.2f}{traps:>14.0%}{trades:>15.0%}")
 
 
+def fills(draws: int = 40, most: int = 6000) -> None:
+    """Orders of an undecided policy are really placed, one per window. How far is the missing cost that they teach from
+    the true one? The average over all orders of the board, in shares of what is missing."""
+    settings, listed, rng = load(configs.find("fills")), order_list(0.05), np.random.default_rng(0)
+    forge = ArenaForge(replace(settings, market=replace(settings.market, futures=16)), MarketParams())
+    sample = forge.train(0, 320)
+    shown, real = (grade(sample, BOARD.orders, settings, costs) for costs in (None, forge.costs))
+    missing = (shown.rewards - real.rewards).mean(axis=1)
+    tasks = forge.train(1, most)
+    orders = [listed.orders[k] for k in rng.choice(len(listed), most, p=listed.prior)]
+    earned = forge.place(tasks, orders, rng)
+    print(f"missing on average {missing.mean():.3f}, impact {settings.market.impact}, noise of a fill {settings.market.fill_noise}")
+    for n in (18, 36, 90, 180, 360, 720, 1440):
+        wrong = []
+        for _ in range(draws):
+            gap, some = Gap(), rng.choice(most, n, replace=False)
+            gap.learn([tasks[i] for i in some], [orders[i] for i in some], earned[some])
+            wrong.append(np.abs(gap.missing(BOARD.orders, shown.trades).mean(axis=1) - missing).mean())
+        print(f"after {n:5d} real orders wrong by {np.mean(wrong) / missing.mean():.0%}")
+
+
+class _Informed(ArenaForge):
+    """Its replay knows the real costs."""
+
+    def train(self, step: int, n: int) -> list[Task]:
+        return [replace(task, costs=self.costs) for task in super().train(step, n)]
+
+
+TRUST, LEARN, KNOW = "trusts the replay", "learns the gap", "knows the real costs"
+# As after two promotions: weaker edges, and a quarter of the setups are traps.
+HARDER = MarketParams(edges=(0.21, 0.24, 0.78), traps=(0.25, 0.25, 0.25), generation=50)
+
+
+def _one_market(job: tuple[str, float, float, MarketParams, int], steps: int = 120, windows: int = 1600) -> np.ndarray:
+    """The fast policy in a market that never changes. What it earns with the real costs after a third of the steps,
+    after two thirds and at the end."""
+    way, impact, step, params, seed = job
+    settings = load(configs.find("fills"))
+    rl = replace(settings.rl, lr=0.04, settle=1.0, size_step=step, learn_gap=way == LEARN)
+    market, small = replace(settings.market, impact=impact), replace(settings.eval, tasks=48, futures=4)
+    settings = replace(settings, backend="linear", seed=seed, steps=steps, market=market, rl=rl, eval=small)
+    forge, pipeline = ArenaForge, Pipeline(settings, Store(":memory:"), Path(tempfile.mkdtemp()))
+    pipeline.base = pipeline.params = params
+    reflexive.pipeline.ArenaForge = _Informed if way == KNOW else forge
+    pipeline._prepare()
+    reflexive.pipeline.ArenaForge = forge
+    exam, earned = forge(replace(settings, eval=replace(small, futures=16)), params).held_out(windows), []
+    for pipeline.step in range(1, steps + 1):
+        pipeline._train_step()
+        if pipeline.step % (steps // 3) == 0:
+            with pipeline._acting_as(pipeline._average):
+                earned.append(evaluate(pipeline.policy, exam, settings).score)
+    return np.array(earned)
+
+
+def _show_markets(jobs: list[tuple], names: list[str], seeds: int) -> None:
+    with Pool(4) as pool:
+        earned = np.array(pool.map(_one_market, [(*job, seed) for job in jobs for seed in range(1, seeds + 1)], chunksize=1))
+    for name, own in zip(names, earned.reshape(len(jobs), seeds, 3), strict=True):
+        error = own.std(axis=0, ddof=1) / seeds**0.5
+        print(f"{name:54}" + "".join(f"{a:>+10.3f} ± {e:.3f}" for a, e in zip(own.mean(axis=0), error, strict=True)))
+
+
+def large(seeds: int = 8) -> None:
+    """The larger an order is next to the market, the more is missing in the replay."""
+    print(f"{'impact, share of the volume of a bar':54}{'40 steps':>18}{'80 steps':>18}{'120 steps':>18}")
+    cases = list(product((0.3, 0.6, 1.0), (TRUST, LEARN, KNOW)))
+    names = [f"{impact}, {impact**2:.0%}: {way}" for impact, way in cases]
+    _show_markets([(way, impact, 0.25, MarketParams()) for impact, way in cases], names, seeds)
+
+
+def sizes(seeds: int = 8) -> None:
+    """49 orders against 241 with sizes in steps of 0.05. Both learn the gap."""
+    print(f"{'market, impact, orders':54}{'40 steps':>18}{'80 steps':>18}{'120 steps':>18}")
+    markets = {"first": MarketParams(), "harder": HARDER}
+    cases = list(product(markets, (0.3, 0.6), (0.25, 0.05)))
+    names = [f"{market}, {impact}, {len(order_list(step))} orders" for market, impact, step in cases]
+    _show_markets([(LEARN, impact, step, markets[market]) for market, impact, step in cases], names, seeds)
+
+
 def _reader(job: tuple[str, dict, dict], windows: int = 48_000, part: int = 2_000) -> float:
     """What a table earns in an exam that holds the best order for every combination of words. It learns from windows
     of its own, with every order graded."""
@@ -487,7 +572,8 @@ def by_hand(events: list[dict]) -> Iterator[tuple[int, np.ndarray, np.ndarray]]:
     """What both rules earn on the windows of a run's exams, for each of its markets."""
     settings = next(event["config"] for event in events if event["type"] == "started")
     size, futures = settings["eval"]["tasks"], settings["eval"]["futures"]
-    config = Config(seed=settings["seed"], eval=Eval(tasks=size, futures=futures))
+    hidden = Market(impact=settings["market"].get("impact", 0.0))
+    config = Config(seed=settings["seed"], market=hidden, eval=Eval(tasks=size, futures=futures))
     markets = [MarketParams()] + [
         MarketParams(tuple(event["edges_after"]), tuple(event["traps_after"]), generation=event["generation"])
         for event in events
@@ -560,7 +646,7 @@ def rule() -> None:
 
 
 if __name__ == "__main__":
-    learning = (credit, guests, signal, drift, ways, reader)
+    learning = (credit, guests, signal, drift, ways, fills, large, sizes, reader)
     everything = (words, baseline, looks, coins, exam, leak, *learning, regrade, byhand, traps, rule)
     measurements = {f.__name__: f for f in everything}
     if len(sys.argv) != 2 or sys.argv[1] not in measurements:

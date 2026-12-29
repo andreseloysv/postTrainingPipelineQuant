@@ -228,17 +228,18 @@ class Pipeline:
             began = time.perf_counter()
             rng = np.random.default_rng([self.config.seed, self.params.generation, self.step, 5])
             lessons = [lesson(self.policy, task, self.listed, row, rng) for task, row in zip(tasks, rewards, strict=True)]
+            aim = self._aim()
             for epoch in range(rl.epochs):
-                metrics, now = self.policy.learn(lessons, self._aim())
+                metrics, now = self.policy.learn(lessons, aim)
                 metrics |= self._update()
                 learned = now if epoch == 0 else learned  # what the policy thought before it saw the rewards
             self._remember()
             does = [summary(logp, self.listed, row) for logp, row in zip(learned, rewards, strict=True)]
             self._emit(
                 "orders",
-                aim=asdict(self._aim()),
+                aim=asdict(aim),
                 windows=[
-                    self._window(task, one, row, np.exp(logp[0])) | {"finished": do["finished"]}
+                    {"task": task.id, "finished": do["finished"], **self._window(one, aim, row, np.exp(logp[0]))}
                     for task, one, row, logp, do in zip(tasks[:_SHOWN_TASKS], lessons, rewards, learned, does, strict=False)
                 ],
             )
@@ -282,15 +283,15 @@ class Pipeline:
             missing=self._really_missing,
         )
 
-    def _window(self, task: Task, one: Lesson, rewards: np.ndarray, policy: np.ndarray) -> dict:
+    def _window(self, one: Lesson, aim: Aim, rewards: np.ndarray, policy: np.ndarray) -> dict:
         """What the page shows of a window. A long list has thousands of numbers, the board has 49."""
         board = self.listed.on_board(rewards, policy)
-        shown = {"task": task.id, "rewards": board[0], "policy": board[1], "mean": (rewards * policy).sum()}
+        shown = {"rewards": board[0], "policy": board[1], "mean": (rewards * policy).sum()}
         for name, k in (("best", int(rewards.argmax())), ("own", placed(one.tree.routes[0], policy))):
             shown[name] = {"order": _order(self.listed.orders[k]), "reward": rewards[k]}
         strategies = np.array([order.strategy for order in self.listed.orders])
-        for name, aim in zip(("pays", "stays"), targets(one.tree.choices[0], self._aim()), strict=True):
-            shown[name] = np.bincount(strategies, np.exp(aim))  # what the policy is pulled towards, per strategy
+        for name, best in zip(("pays", "stays"), targets(one.tree.choices[0], aim), strict=True):
+            shown[name] = np.bincount(strategies, np.exp(best))  # what the policy is pulled towards, per strategy
         return shown
 
     def _update(self) -> dict[str, float]:
