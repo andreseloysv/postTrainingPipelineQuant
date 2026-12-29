@@ -75,20 +75,24 @@ export class Strip {
     });
 
     pen.font = `400 11px Inter, sans-serif`;
-    this.promotions.forEach(({ step: s, generation }) => {
+    this.promotions.forEach(({ step: s, generation }, k) => {
+      const at = Math.min(width - 1, Math.round(x(s)));
       pen.globalAlpha = s <= step ? 1 : 0.45;
       pen.fillStyle = colour("--hair-strong");
-      pen.fillRect(Math.round(x(s)), 0, 1, height);
+      pen.fillRect(at, 0, 1, height);
       pen.fillStyle = colour("--mut");
       const text = era(generation, this.real);
-      const next = this.promotions.find((p) => p.step > s)?.step ?? this.steps;
-      const label = x(next - s) > pen.measureText(text).width + 12 ? text : text.replace(/\D+/, "");
-      pen.fillText(label, x(s) + 6, 11);
+      // A promotion at the last step has its name on the left, next to the one of the promotion before it.
+      const last = s === this.steps;
+      const room = last ? x(s - (this.promotions[k - 1]?.step ?? 0)) / 2 : x((this.promotions[k + 1]?.step ?? this.steps) - s);
+      const label = room > pen.measureText(text).width + 12 ? text : text.replace(/\D+/, "");
+      pen.textAlign = last ? "right" : "left";
+      pen.fillText(label, last ? at - 6 : at + 6, 11);
     });
     this.exams.forEach(({ step: s, passed }) => {
       pen.globalAlpha = s <= step ? 1 : 0.45;
       pen.fillStyle = colour(passed ? "--go" : "--dim");
-      pen.fillRect(Math.round(x(s)) - 2, height - 5, 5, 5);
+      pen.fillRect(Math.min(width - 5, Math.round(x(s)) - 2), height - 5, 5, 5);
     });
     pen.globalAlpha = 1;
     pen.fillStyle = colour("--ink");
