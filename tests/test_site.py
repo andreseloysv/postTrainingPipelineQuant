@@ -50,6 +50,14 @@ def test_the_page_compares_both_seeds(script, shown, built):
         assert {script.signed(learning), script.signed(frozen), script.percent(traps), script.percent(real)} <= cells
 
 
+def test_the_page_compares_six_answers_with_every_order(script, built):
+    page, notes = (built / "index.html").read_text(), (ROOT / "docs/design.md").read_text()
+    assert all(ahead in page and f"| {ahead} |" in notes for ahead in script.AHEAD)
+    for file in (script.SHOWN, script.AGAIN, *script.EVERY):
+        run = script.Run.all()[file]
+        assert f'<td class="number">{run.minutes}</td>' in page and f"| {run.minutes} min " in notes
+
+
 def test_the_page_takes_its_other_numbers_from_the_notes():
     notes = (ROOT / "docs/design.md").read_text()
     shares = set(re.findall(r"[\d.]+%", (ROOT / "site/index.html").read_text()))

@@ -34,6 +34,7 @@ LINKS = {
 SHOWN = "qwen3-seed-12-warm.json.gz"  # the run that the page tells about
 AGAIN = "qwen3-seed-11-warm.json.gz"  # the same training with another seed
 OLDER = "qwen3-seed-12.json.gz"  # the first seed, before the warm start wrote one of the answers
+EVERY = "qwen3-seed-12-orders.json.gz", "qwen3-seed-11-orders.json.gz"  # both seeds, with every order graded
 EXAMPLE = {"step": 48, "window": 2}  # its six answers disagree
 LOOP = (279, 281)  # around a promotion
 # img/loop.webp and img/og.jpg show the moment before these steps. Take them again when the steps change.
@@ -42,6 +43,10 @@ LOOP = (279, 281)  # around a promotion
 # size. `measure.py byhand` prints these numbers, and a test compares them.
 BY_HAND = (0.185, 0.066, -0.051, -0.085, -0.123, -0.177)
 BY_HAND_UPDATED = (0.109, 0.136, 0.072, 0.093, 0.084, 0.047)
+
+# Seed 11: what its last champion with every order graded earns more than the one with six answers, on the same windows, in
+# the last market of either run. It takes the saved adapters to measure this. The notes have both seeds.
+AHEAD = ("+0.061 ± 0.016", "+0.031 ± 0.013")
 
 RIGHT = '<svg class="verdict passed" viewBox="0 0 16 16" role="img" aria-label="passed"><path d="m2.5 8.5 3.5 3.5 7.5-8"/></svg>'
 WRONG = '<svg class="verdict failed" viewBox="0 0 16 16" role="img" aria-label="failed"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>'
@@ -81,6 +86,9 @@ class Run:
     @property
     def minutes(self) -> int:
         return round((self.events[-1]["at"] - self.events[0]["at"]) / 60)
+
+    def minute(self, event: dict) -> int:
+        return round((event["at"] - self.events[0]["at"]) / 60)
 
     @property
     def steps(self) -> int:
@@ -294,6 +302,27 @@ def last_lines(run: Run) -> dict[str, str]:
     }
 
 
+def first_market(run: Run) -> list[list[float]]:
+    """[minutes since the start, reward] at every exam until the first promotion."""
+    exams = [e for e in (*run.exams("start"), *run.exams()) if e["generation"] == 0]
+    return [[run.minute(exam), exam["score"]] for exam in exams]
+
+
+def every_order(written: Run, graded: Run) -> str:
+    """The same seed, taught with six answers per window and with the rewards of all orders."""
+    runs = (written, graded)
+    seed, alone = written.config["seed"], {"name": "", "says": "", "rl": {}}
+    assert written.config | alone == graded.config | alone  # only the way of learning is different
+    rows = [
+        ["First promotion, minute", *(str(run.minute(run.of("promoted")[0])) for run in runs)],
+        ["Last promotion, minute", *(str(run.minute(run.of("promoted")[-1])) for run in runs)],
+        ["The whole run, minutes", *(str(run.minutes) for run in runs)],
+        ["Stays out of traps, last exam", *(percent(traps(run)[-1][1]) for run in runs)],
+        ["Stays out of real setups", *(percent(traps(run)[-1][2]) for run in runs)],
+    ]
+    return table([f"Seed {seed}, {written.steps} steps", "Six answers", "Every order"], rows)
+
+
 def finishing(run: Run) -> str:
     promoted = run.of("promoted")
     exam = next(e for e in run.exams() if e["step"] == promoted[0]["step"]) if promoted else run.exams()[-1]
@@ -443,6 +472,8 @@ def build(folder: Path) -> None:
     runs = Run.all()
     shown, second, older, fast, real = (runs[file] for file in (SHOWN, AGAIN, OLDER, "fast.json.gz", "real.json.gz"))
 
+    every = [runs[file] for file in EVERY]
+
     shutil.copytree(PAGE, folder / "replay")
     page = folder / "replay/index.html"
     page.write_text(page.read_text().replace("<html ", "<html data-static ", 1))
@@ -462,6 +493,7 @@ def build(folder: Path) -> None:
         "traps": traps(shown),
         "league": [[*row, rules] for row, rules in zip(league(shown), BY_HAND, strict=True)],
         "tried": {"before": tried(older), "now": tried(shown)},
+        "sooner": [{"six": first_market(a), "every": first_market(b)} for a, b in ((shown, every[0]), (second, every[1]))],
         "window": {"path": window["path"], "ahead": window["ahead"]},
         "loop": LOOP[0],
     }
@@ -474,6 +506,10 @@ def build(folder: Path) -> None:
         "loop.steps": f"{LOOP[0]} to {LOOP[1]}",
         "loop.run": shown.name,
         "older": OLDER,
+        "every.first": every_order(shown, every[0]),
+        "every.second": every_order(second, every[1]),
+        "every.runs": f'<a href="replay/?run={EVERY[0]}&amp;speed=64">seed 12</a> and <a href="replay/?run={EVERY[1]}&amp;speed=64">seed 11</a>',
+        "ahead": listed(AHEAD),
         **trapped(shown),
         **rivals(shown, fast),
         **before_and_now(older, shown),

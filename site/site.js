@@ -75,6 +75,25 @@ const charts = {
     return chart;
   },
 
+  sooner(slot) {
+    const { six, every } = data.sooner[slot.dataset.run];
+    slot.append(legend(["every order", "line", LEARNING], ["six answers", "line", FROZEN])); // the lines end far apart
+    const chart = new LineChart({
+      height: 280,
+      label: "Reward on unseen windows of the first market until the first promotion, by minutes since the start",
+      x: "Minute",
+    });
+    chart.update({
+      series: [
+        { name: "every order", color: LEARNING, points: every },
+        { name: "six answers", color: FROZEN, points: six },
+      ],
+      range: [0, Math.max(...data.sooner.flatMap(({ six }) => six.map(([minute]) => minute)))],
+      cover: data.sooner.flatMap(({ six, every }) => [...six, ...every].map(([, reward]) => reward)),
+    });
+    return chart;
+  },
+
   window(slot) {
     const { path, ahead } = data.window;
     slot.append(legend(["past", "line", LEARNING], ["future", "line", "var(--ink)"])); // the past ends in the middle

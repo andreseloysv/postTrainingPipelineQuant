@@ -325,8 +325,9 @@ instead of 134 to 145.
 **Then nothing moves any more.** After the second promotion every checkpoint is refused for the same reason: it does not
 beat the champion by more than luck explains. There is little left to gain. A table that knows the best order for each
 of the 625 combinations of words, learned from 48,000 graded windows, earns +0.102 with seed 12 and +0.117 with seed 11
-in the last exam. The model earns +0.085 and +0.103 *(measure: reader)*. An exam of 384 windows cannot tell such a
-distance from luck. More training does not help from there on, only more facts in the snapshot or longer exams.
+in the last exam. The model earns +0.085 and +0.103, which is 83% and 88% of that *(measure: reader)*. An exam of 384
+windows cannot tell such a distance from luck. More training does not help from there on, only more facts in the
+snapshot or longer exams.
 
 **It is careful.** At the end it stays out of 86 to 100% of the traps, but also out of a quarter to a third of the real
 setups. The two runs above stayed out of 2 and 11% of them. In the reward both nearly cancel out: with seed 12 the last

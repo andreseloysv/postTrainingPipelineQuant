@@ -208,6 +208,37 @@
         </div>
       </section>
 
+      <section class="every" aria-labelledby="every-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="every-title">Grade every order, learn in minutes</h2>
+            <p class="lead">
+              The model decides between 49 orders, and a window can be played again with each of them. So the newest training writes
+              no answers. It learns from all 49 rewards at once.
+            </p>
+          </header>
+          <div class="ways">
+            <article>
+              <h3>Seed 12, reward by minutes since the start</h3>
+              <div class="chart-slot" data-chart="sooner" data-run="0"></div>
+              {{every.first}}
+            </article>
+            <article>
+              <h3>Seed 11, the same</h3>
+              <div class="chart-slot" data-chart="sooner" data-run="1"></div>
+              {{every.second}}
+            </article>
+          </div>
+          <p class="quiet">
+            Then the last champions of both ways traded the same windows. With seed 12 they are equally good. With seed 11 the new one
+            earns {{ahead}} more, in the last markets of both runs. After two promotions it stops getting better, at 83% and 88% of what
+            a table earns that knows the best order for every combination of words. It also needs a list of orders, and a market that can
+            be played again. <a href="notes/#grading-every-order-instead-of-a-few-answers">How it works, and what it cannot do</a>. The
+            replay has {{every.runs}}.
+          </p>
+        </div>
+      </section>
+
       <section class="rule" aria-labelledby="rule-title">
         <div class="wrap">
           <div class="rule-text">
@@ -368,7 +399,7 @@ uv run reflexive</code></pre>
               <dl class="facts">
                 <div><dt>Model</dt><dd>Qwen3 0.6B, 4-bit, LoRA</dd></div>
                 <div><dt>Needs</dt><dd>Apple Silicon, about 4 GB of memory</dd></div>
-                <div><dt>Takes</dt><dd>10 seconds for the fast policy, 3 to 4 hours for the language model</dd></div>
+                <div><dt>Takes</dt><dd>10 seconds for the fast policy. For the language model 3 to 4 hours, or 40 to 55 minutes with every order graded</dd></div>
                 <div><dt>State</dt><dd>every result on this page comes from it</dd></div>
               </dl>
             </article>

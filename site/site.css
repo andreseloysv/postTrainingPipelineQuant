@@ -310,6 +310,14 @@ td {
   color: var(--accent);
 }
 
+.every .scroll {
+  margin-top: var(--space-lg);
+}
+.every .wrap > .quiet {
+  margin-top: var(--space-xl);
+  max-width: 92ch;
+}
+
 .rule .wrap {
   align-items: center;
 }
