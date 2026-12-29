@@ -1,5 +1,5 @@
-"""The measurements behind docs/design.md. No GPU, at most about a minute each. Only `reader` needs two minutes,
-`ways` five, `large` and `sizes` seven.
+"""The measurements behind docs/design.md. No GPU, at most about a minute each. Only `reader` and `flatters` need two
+or three minutes, `ways` five, `large` seven and `sizes` eleven.
 
 uv run python benchmarks/measure.py words     how few words a decision needs
 uv run python benchmarks/measure.py baseline  how much of a reward is luck
@@ -14,6 +14,7 @@ uv run python benchmarks/measure.py drift     what the charge for drifting does
 uv run python benchmarks/measure.py ways      what it brings to grade every order instead of a few answers
 uv run python benchmarks/measure.py fills     how many real orders show what the replay misses
 uv run python benchmarks/measure.py large     what it costs to trust the replay when orders are large
+uv run python benchmarks/measure.py flatters  how much a replay flatters in an exam, also after a correction
 uv run python benchmarks/measure.py sizes     what a list with more sizes brings
 uv run python benchmarks/measure.py reader    how much of what its words allow the language model earns
 uv run python benchmarks/measure.py regrade   whether the current gate would decide the recorded exams differently
@@ -409,7 +410,8 @@ def fills(draws: int = 40, most: int = 6000) -> None:
     tasks = forge.train(1, most)
     orders = [listed.orders[k] for k in rng.choice(len(listed), most, p=listed.prior)]
     earned = forge.place(tasks, orders, rng)
-    print(f"missing on average {missing.mean():.3f}, impact {settings.market.impact}, noise of a fill {settings.market.fill_noise}")
+    market = settings.market
+    print(f"missing on average {missing.mean():.3f}, impact {market.impact}, noise of a fill {market.fill_noise}")
     for n in (18, 36, 90, 180, 360, 720, 1440):
         wrong = []
         for _ in range(draws):
@@ -431,31 +433,37 @@ TRUST, LEARN, KNOW = "trusts the replay", "learns the gap", "knows the real cost
 HARDER = MarketParams(edges=(0.21, 0.24, 0.78), traps=(0.25, 0.25, 0.25), generation=50)
 
 
-def _one_market(job: tuple[str, float, float, MarketParams, int], steps: int = 120, windows: int = 1600) -> np.ndarray:
-    """The fast policy in a market that never changes. What it earns with the real costs after a third of the steps,
-    after two thirds and at the end."""
-    way, impact, step, params, seed = job
+def _one_market(
+    way: str, impact: float, step: float, params: MarketParams, seed: int, windows: int = 1600
+) -> tuple[Pipeline, list[Task]]:
+    """The fast policy, ready to learn in a market that never changes, and an exam with the real costs."""
     settings = load(configs.find("fills"))
     rl = replace(settings.rl, lr=0.04, settle=1.0, size_step=step, learn_gap=way == LEARN)
     market, small = replace(settings.market, impact=impact), replace(settings.eval, tasks=48, futures=4)
-    settings = replace(settings, backend="linear", seed=seed, steps=steps, market=market, rl=rl, eval=small)
+    settings = replace(settings, backend="linear", seed=seed, market=market, rl=rl, eval=small)
     forge, pipeline = ArenaForge, Pipeline(settings, Store(":memory:"), Path(tempfile.mkdtemp()))
     pipeline.base = pipeline.params = params
     reflexive.pipeline.ArenaForge = _Informed if way == KNOW else forge
     pipeline._prepare()
     reflexive.pipeline.ArenaForge = forge
-    exam, earned = forge(replace(settings, eval=replace(small, futures=16)), params).held_out(windows), []
+    return pipeline, forge(replace(settings, eval=replace(small, futures=16)), params).held_out(windows)
+
+
+def _learning(job: tuple, steps: int = 120) -> list[float]:
+    """What it earns after a third of the steps, after two thirds and at the end."""
+    (pipeline, exam), earned = _one_market(*job), []
     for pipeline.step in range(1, steps + 1):
         pipeline._train_step()
         if pipeline.step % (steps // 3) == 0:
             with pipeline._acting_as(pipeline._average):
-                earned.append(evaluate(pipeline.policy, exam, settings).score)
-    return np.array(earned)
+                earned.append(evaluate(pipeline.policy, exam, pipeline.config).score)
+    return earned
 
 
 def _show_markets(jobs: list[tuple], names: list[str], seeds: int) -> None:
+    every = [(*job, seed) for job in jobs for seed in range(1, seeds + 1)]
     with Pool(4) as pool:
-        earned = np.array(pool.map(_one_market, [(*job, seed) for job in jobs for seed in range(1, seeds + 1)], chunksize=1))
+        earned = np.array(pool.map(_learning, every, chunksize=1))
     for name, own in zip(names, earned.reshape(len(jobs), seeds, 3), strict=True):
         error = own.std(axis=0, ddof=1) / seeds**0.5
         print(f"{name:54}" + "".join(f"{a:>+10.3f} ± {e:.3f}" for a, e in zip(own.mean(axis=0), error, strict=True)))
@@ -476,6 +484,32 @@ def sizes(seeds: int = 8) -> None:
     cases = list(product(markets, (0.3, 0.6), (0.25, 0.05)))
     names = [f"{market}, {impact}, {len(order_list(step))} orders" for market, impact, step in cases]
     _show_markets([(LEARN, impact, step, markets[market]) for market, impact, step in cases], names, seeds)
+
+
+def _judged(job: tuple, steps: int = 80) -> tuple[float, float, float]:
+    """The same answers in three exams: with the real costs, in a replay, and in a replay with the learned gap."""
+    pipeline, exam = _one_market(*job)
+    for pipeline.step in range(1, steps + 1):
+        pipeline._train_step()
+    with pipeline._acting_as(pipeline._average):
+        report = evaluate(pipeline.policy, exam, pipeline.config)
+    out, listed = len(BOARD) - 1, {order: k for k, order in enumerate(BOARD.orders)}
+    answers = [listed.get(episode.order, out) for episode in report.episodes], np.arange(len(exam))
+    real, replay = (grade(exam, BOARD.orders, pipeline.config, costs) for costs in (None, exam[0].costs.replayed()))
+    corrected = replay.rewards - pipeline.gap.missing(BOARD.orders, replay.trades)
+    return tuple(rewards[answers].mean() for rewards in (real.rewards, replay.rewards, corrected))
+
+
+def flatters(seeds: int = 8) -> None:
+    """At an exchange an exam is a replay, too. How much does it promise, and what is left after the learned gap?"""
+    impacts = (0.3, 0.6, 1.0)
+    jobs = [(LEARN, impact, 0.25, MarketParams(), seed) for impact in impacts for seed in range(1, seeds + 1)]
+    with Pool(4) as pool:
+        exams = np.array(pool.map(_judged, jobs, chunksize=1)).reshape(len(impacts), seeds, 3)
+    print(f"{'impact':10}{'real costs':>14}{'replay':>14}{'corrected':>14}{'corrected - real, largest of the seeds':>42}")
+    for impact, exam in zip(impacts, exams, strict=True):
+        off = np.abs(exam[:, 2] - exam[:, 0]).max()
+        print(f"{impact:<10}" + "".join(f"{x:>+14.3f}" for x in exam.mean(axis=0)) + f"{off:>42.3f}")
 
 
 def _reader(job: tuple[str, dict, dict], windows: int = 48_000, part: int = 2_000) -> float:
@@ -646,7 +680,7 @@ def rule() -> None:
 
 
 if __name__ == "__main__":
-    learning = (credit, guests, signal, drift, ways, fills, large, sizes, reader)
+    learning = (credit, guests, signal, drift, ways, fills, large, flatters, sizes, reader)
     everything = (words, baseline, looks, coins, exam, leak, *learning, regrade, byhand, traps, rule)
     measurements = {f.__name__: f for f in everything}
     if len(sys.argv) != 2 or sys.argv[1] not in measurements:

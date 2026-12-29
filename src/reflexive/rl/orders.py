@@ -10,7 +10,8 @@ follows from the full table of rewards instead of an estimate: expected policy g
 Whiteson 2018), for a language model. No information goes in that a sampled answer could not have brought.
 Exams stay as they are: the policy writes its answer word by word and the harness takes or refuses it.
 
-What it cannot learn this way: when a backtest pays, because the list holds orders only.
+What it cannot learn this way: when a backtest pays, because the list holds orders only. And a market that is
+traded again never saw the order; what that hides is learned from real ones, see gap.py.
 """
 
 from __future__ import annotations
