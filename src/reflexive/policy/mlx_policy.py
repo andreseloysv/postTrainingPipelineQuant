@@ -21,9 +21,10 @@ from mlx_lm.tuner.lora import LoRALinear
 from mlx_lm.tuner.utils import linear_to_lora_layers
 
 from reflexive.config import Model
-from reflexive.policy import guard
+from reflexive.policy import guard, mlx_tree
 from reflexive.policy.base import Completion, Datum, Loss, OnText
 from reflexive.policy.chat import Chat
+from reflexive.rl.tree import Aim, Lesson
 
 _TEXT_EVERY = 0.12
 # MLX has no gradient for its attention kernel for very short inputs.
@@ -106,7 +107,7 @@ class MLXPolicy(Chat):
 
     # training -------------------------------------------------------------------------------
 
-    def _microbatches(self, data: Sequence[Datum]) -> Iterator[list[int]]:
+    def _microbatches(self, data: Sequence[Datum | Lesson]) -> Iterator[list[int]]:
         """Yields indices into `data`. Replies to the same prompt go together, because their prompt is
         then computed only once. A batch closes when it would exceed the token budget, or when a fresh
         one is cheaper."""
@@ -161,13 +162,16 @@ class MLXPolicy(Chat):
             model.model(a["prefix"], cache=cache)
             for c in cache:
                 c.keys, c.values = (mx.repeat(x, len(a["inputs"]), axis=0) for x in (c.keys, c.values))
-        hidden = model.model(a["inputs"], cache=cache)[a["rows"], a["places"]]
-        # In 16 bits a logit near 25 is only known to the nearest 0.125. Project in 32 bits.
-        hidden = hidden.astype(mx.float32)
-        tied = getattr(model.args, "tie_word_embeddings", False)
-        logits = (model.model.embed_tokens.as_linear(hidden) if tied else model.lm_head(hidden)).astype(mx.float32)
+        logits = self._logits(model, model.model(a["inputs"], cache=cache)[a["rows"], a["places"]])
         picked = mx.take_along_axis(logits, a["targets"][:, None], axis=-1)[:, 0]
         return picked - mx.logsumexp(logits, axis=-1)
+
+    @staticmethod
+    def _logits(model: nn.Module, hidden: mx.array) -> mx.array:
+        """In 16 bits a logit near 25 is only known to the nearest 0.125. Project in 32 bits."""
+        hidden = hidden.astype(mx.float32)
+        tied = getattr(model.args, "tie_word_embeddings", False)
+        return (model.model.embed_tokens.as_linear(hidden) if tied else model.lm_head(hidden)).astype(mx.float32)
 
     def forward_backward(self, data: Sequence[Datum], loss: Loss) -> dict[str, float]:
         guard.check()
@@ -194,6 +198,31 @@ class MLXPolicy(Chat):
         if loss.kind != "sft":
             metrics["sampler_gap"] = gap
         return metrics
+
+    def learn(self, lessons: Sequence[Lesson], aim: Aim) -> tuple[dict[str, float], list[list[np.ndarray]]]:
+        guard.check()
+        mlx_tree.any_position(self._model)
+
+        def objective(model, a):
+            logp, lost = mlx_tree.read(model, self._logits, a)
+            return mlx_tree.loss(logp, lost, a) / len(lessons), (logp, lost)
+
+        total = format_ = 0.0
+        learned: list[list[np.ndarray]] = [[] for _ in lessons]
+        for batch in self._microbatches(lessons):
+            chosen = [lessons[i] for i in batch]
+            arrays = mlx_tree.arrays(chosen, _worth_sharing(chosen), aim)
+            (value, (logp, lost)), grads = nn.value_and_grad(self._model, objective)(self._model, arrays)
+            self._grads = grads if self._grads is None else tree_map(mx.add, self._grads, grads)
+            mx.eval(self._grads, value, logp, lost)
+            total += value.item()
+            format_ += lost.item() / len(lessons)
+            rest = iter(np.array(logp))
+            for i in batch:
+                learned[i] = [np.array(list(islice(rest, len(c.replies)))) for c in lessons[i].tree.choices]
+        mx.clear_cache()
+        read = float(sum(len(lesson.tokens) for lesson in lessons))
+        return {"loss": total, "format": format_, "tokens": read}, learned
 
     def optim_step(self, lr: float, max_grad_norm: float) -> dict[str, float]:
         grads, norm = optim.clip_grad_norm(self._grads, max_grad_norm)
@@ -289,12 +318,12 @@ def _shared_prefix(contexts: Sequence[list[int]]) -> int:
     return limit
 
 
-def _worth_sharing(batch: list[Datum]) -> int:
+def _worth_sharing(batch: Sequence[Datum | Lesson]) -> int:
     shared = _shared_prefix([d.context for d in batch])
     return shared if shared >= _SHORTEST else 0
 
 
-def _cost(batch: list[Datum]) -> int:
+def _cost(batch: Sequence[Datum | Lesson]) -> int:
     """Tokens a batch really computes: the shared prompt once, everything else per row."""
     shared = _worth_sharing(batch)
     return shared + len(batch) * (max(len(d.context) + len(d.tokens) for d in batch) - shared)

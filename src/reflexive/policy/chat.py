@@ -3,6 +3,7 @@ same way, so every policy with a language model shares this one copy."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -47,3 +48,6 @@ class Chat:
     def encode(self, text: str, context: list[int]) -> Completion:
         tokens = [*self._encode(text), self._end]
         return Completion(text, tokens, [0.0] * len(tokens))
+
+    def numbers(self, tokens: Sequence[int]) -> list[bool]:
+        return [self._tokenizer.decode([token]).strip().isdigit() for token in tokens]

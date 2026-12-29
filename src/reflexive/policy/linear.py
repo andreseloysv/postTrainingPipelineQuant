@@ -16,6 +16,7 @@ import numpy as np
 
 from reflexive.env.harness import parse
 from reflexive.policy.base import Completion, Datum, Loss, OnText
+from reflexive.rl.tree import Aim, Lesson, lesson_loss
 from reflexive.rl.warmup import LOOKBACKS, SIZES, call_text
 
 _TOOLS = ("backtest", "order")
@@ -83,6 +84,9 @@ class LinearPolicy:
             tokens += [SIZES.index(call.size), int(call.is_done)]
         return Completion(text, tokens, self._logprobs(self._w, context, tokens))
 
+    def numbers(self, tokens: Sequence[int]) -> list[bool]:
+        return [head in ("lookback", "size") for head, _ in zip(_HEADS, tokens, strict=False)]
+
     # sampling -------------------------------------------------------------------------------
 
     def _probs(self, weights: dict, context: LinearContext) -> list[np.ndarray]:
@@ -136,6 +140,24 @@ class LinearPolicy:
                 total += value / count
                 entropy -= float((p * np.log(p + 1e-12)).sum()) / count
         return {"loss": float(total), "entropy": float(entropy), "tokens": float(count)}
+
+    def learn(self, lessons: Sequence[Lesson], aim: Aim) -> tuple[dict[str, float], list[list[np.ndarray]]]:
+        """The n-th token of a reply comes from the n-th head, whatever was said before."""
+        heads, learned = list(_HEADS), []
+        for lesson in lessons:
+            phi = _features(lesson.context.observation)
+            logits = [self._w[head] @ phi for head in heads]
+            depth = lesson.tree.depth
+            one = lesson_loss(lesson.tree, [logits[d] for d in depth].__getitem__, aim)
+            for node, gradient in one.gradients.items():
+                self._grad[heads[depth[node]]] += np.outer(gradient, phi) / len(lessons)
+            learned.append(one)
+        metrics = {
+            "loss": float(np.mean([one.loss for one in learned])),
+            "format": float(np.mean([one.lost for one in learned])),
+            "tokens": float(sum(len(lesson.tree) for lesson in lessons)),
+        }
+        return metrics, [one.logp for one in learned]
 
     def optim_step(self, lr: float, max_grad_norm: float) -> dict[str, float]:
         norm = float(np.sqrt(sum((g**2).sum() for g in self._grad.values())))

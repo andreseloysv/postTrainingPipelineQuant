@@ -14,6 +14,8 @@ from typing import Any, Protocol
 
 import numpy as np
 
+from reflexive.rl.tree import Aim, Lesson
+
 
 @dataclass(frozen=True)
 class Completion:
@@ -63,6 +65,13 @@ class Policy(Protocol):
 
     def forward_backward(self, data: Sequence[Datum], loss: Loss) -> dict[str, float]:
         """Accumulate gradients and report metrics."""
+
+    def learn(self, lessons: Sequence[Lesson], aim: Aim) -> tuple[dict[str, float], list[list[np.ndarray]]]:
+        """Accumulate gradients as well, but from all replies to a context instead of sampled ones. Also
+        returns the log-probability of every reply, per lesson and choice."""
+
+    def numbers(self, tokens: Sequence[int]) -> list[bool]:
+        """Which tokens of a reply are part of a number."""
 
     def optim_step(self, lr: float, max_grad_norm: float) -> dict[str, float]:
         """Apply the accumulated gradients."""

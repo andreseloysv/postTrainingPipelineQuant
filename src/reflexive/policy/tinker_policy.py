@@ -20,6 +20,7 @@ import numpy as np
 from reflexive.config import Model
 from reflexive.policy.base import Completion, Datum, Loss, OnText
 from reflexive.policy.chat import Chat
+from reflexive.rl.tree import Aim, Lesson
 
 
 class TinkerPolicy(Chat):
@@ -111,6 +112,10 @@ class TinkerPolicy(Chat):
                 total -= np.minimum(ratio * d.advantage, clipped * d.advantage).sum()
             metrics["loss"] = float(total) / count
         return metrics
+
+    def learn(self, lessons: Sequence[Lesson], aim: Aim) -> tuple[dict[str, float], list[list[np.ndarray]]]:
+        """`Config` refuses this combination before anything is billed."""
+        raise NotImplementedError("learning from every order is not written for the hosted service yet")
 
     def optim_step(self, lr: float, max_grad_norm: float) -> dict[str, float]:
         params = self._types.AdamParams(learning_rate=lr, beta1=0.9, beta2=0.95, eps=1e-8, grad_clip_norm=max_grad_norm)
