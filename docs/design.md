@@ -266,14 +266,17 @@ So in this mode nothing is written in training:
 - Half of the signal asks what earns most on average, KL(p ‖ p\*). The other half asks what would have been right in
   this window, KL(p\* ‖ p), with three times the charge. The first alone drops a strategy that loses on average, as
   described above. The second alone follows every accident of the future.
-- Finishing an order is one more choice. Without `is_done` the reward is −1, and the model has to find that out. The
-  words between the decisions only have to keep the format.
+- Finishing an order is one more choice. Without `is_done` it fails, and the model has to find that out. A failure
+  costs one more than the order would have lost. With −1 for every failure, leaving an order open looked like the way
+  out of one that loses more. In a market with real costs that is one order in seven.
+- The words between the decisions only have to keep the format. The numbers of an order that stays out mean nothing, so
+  any of the list may follow there, but no other word.
 - Exams stay as they are. There the model writes its answer word by word, and the harness takes or refuses it.
 
 Nothing goes in that a sampled answer could not have brought: these are the rewards of training windows, and exams use
 others. Two things get lost. The list holds orders only, so the model cannot learn when a backtest pays. And the
-verifier must be able to play a window again. Results that exist once, such as real fills that move the market, cannot
-be used this way.
+verifier must be able to play a window again. A replay of prices can do that, but it never saw the order. What that
+leaves out, and how a few real orders bring it back, comes [further below](#what-the-replay-misses).
 
 **A harder market pays less, so the charge has to shrink with it.** In the first market the best order of a window earns
 0.40 on average, in the last ones less than half of that. With a fixed charge being undecided gets cheaper and cheaper
@@ -337,8 +340,89 @@ What these runs do not show:
 
 - That the method is untouched by these two seeds. Its settings were chosen with the fast policy on seeds 1 to 8. But an
   earlier version had been tried on the first market of both seeds, and on a late market of seed 12.
-- That it works where an order cannot be played again, or for answers that are longer than a decision from a list.
+- That it works for answers that are longer than a decision from a list.
 - How much of it is luck. Two seeds are no statistics.
+
+### What the replay misses
+
+**A replay never saw the order.** It plays the prices again that came, with fees and slippage. But an order of some size
+moves the price while it is filled, and no recording holds that. The usual rule was found on
+[the stocks of Tokyo](https://arxiv.org/abs/2411.13965) and on [Bitcoin](https://arxiv.org/abs/1412.4503) alike: the
+price moves by the volatility times the square root of the order's share of the volume. The arena can hide such a cost.
+With the setting `impact` every trade costs more than the replay says. Exams charge it, the training windows do not. At
+0.3 a full position is 9% of what trades in a bar, at 0.6 it is 36%, and at 1.0 it is all of it.
+
+**One real order per window shows the difference** *(settings `fills`)*. An exchange reports one result for one order. So
+in every training window one order is really placed, drawn from what the policy would do there. Its result holds the
+hidden cost, and the noise of its fills on top. Then the same order is replayed on the prices that came. Both went
+through the same market, so its luck cancels, and what is left is what the replay does not know. A regression with eight
+numbers learns it from how much an order trades. From the next step on it corrects the rewards of all orders, and the
+model itself needs no additional pass.
+
+| Real orders so far           | 18  | 36 | 90 | 180 | 360 | 720 | 1,440 |
+| ---------------------------- | --- | -- | -- | --- | --- | --- | ----- |
+| the learned cost is wrong by | 13% | 9% | 9% | 8%  | 8%  | 8%  | 7%    |
+
+Impact 0.6, average over the 49 orders *(measure: fills)*. A step places 18. The rest stays, because the regression
+knows the amount and its square, while the cost in the arena grows with the power 1.5. That is on purpose: nobody knows
+the formula of an exchange either.
+
+**It matters when orders are large.** The fast policy, after 120 steps in a market that never changes, on 1,600 windows
+with the real costs. Means over eight seeds *(measure: large)*:
+
+| A full position is    | Trusts the replay | Learns the gap | Knows the real costs |
+| --------------------- | ----------------- | -------------- | -------------------- |
+| 9% of a bar's volume  | +0.131 ± 0.004    | +0.143 ± 0.003 | +0.143 ± 0.002       |
+| 36% of a bar's volume | +0.028 ± 0.010    | +0.105 ± 0.001 | +0.104 ± 0.001       |
+| all of a bar's volume | −0.119 ± 0.019    | +0.079 ± 0.001 | +0.078 ± 0.001       |
+
+Whoever learns the gap earns as much as somebody who was told the real costs. Whoever trusts the replay trades too large.
+With the largest orders training even makes it worse: −0.079 after 40 steps, −0.119 after 120.
+
+**The same correction works for an exam.** The arena knows the real costs, so its exams charge them. At an exchange an
+exam would be a replay as well, and a replay flatters. These are the same answers of the fast policy in three exams,
+after 80 steps with 18 real orders each. Means over eight seeds *(measure: flatters)*:
+
+| A full position is    | Real costs | Replay | Replay with the learned gap |
+| --------------------- | ---------- | ------ | --------------------------- |
+| 9% of a bar's volume  | +0.142     | +0.171 | +0.141                      |
+| 36% of a bar's volume | +0.104     | +0.138 | +0.105                      |
+| all of a bar's volume | +0.078     | +0.126 | +0.080                      |
+
+With each of the seeds the corrected exam is within 0.003 of the one with the real costs. The gate in these runs still
+uses the real ones.
+
+**More sizes help a little.** A size only scales a position, so the rewards of 1,201 orders follow from the same sums as
+those of 49. And in the tree they share nearly all their words. A training step of the language model takes 5.7 seconds
+instead of 3.0. This is what the fast policy earns with sizes in steps of 0.05 instead of 0.25, on the same eight seeds
+and with the gap learned in both cases:
+
+| Reward after 120 steps             | 49 orders      | 241 orders     |
+| ---------------------------------- | -------------- | -------------- |
+| first market, 9% of a bar's volume | +0.143 ± 0.003 | +0.148 ± 0.003 |
+| first market, 36%                  | +0.105 ± 0.001 | +0.108 ± 0.001 |
+| a harder market, 9%                | +0.046 ± 0.001 | +0.049 ± 0.001 |
+| a harder market, 36%               | +0.030 ± 0.001 | +0.032 ± 0.001 |
+
+*(measure: sizes)* The harder market is like one after two promotions: its edges are weaker, and a quarter of the setups
+are traps.
+
+**A word that nobody trains drifts.** The first language model runs with 1,201 orders broke down in three of four cases.
+In the worst exam the desk refused 68% of the orders. The model had decided to stay out, but it wrote `"lookback":1.0`,
+a size where the lookback belongs. These numbers mean nothing in an order that stays out, so the lesson had left them
+out. With a hundred sizes to learn, the model carried their digits over to that place. Nothing in the training could show
+it, because the lesson did not look there. The exam did, where the model writes every word itself, and the gate refused
+these checkpoints. Now the lesson says which words may follow there.
+
+MODEL_PART
+
+What this does not show:
+
+- That it works at an exchange. The hidden cost is a formula of the arena, and no order was ever sent anywhere.
+- What a gap with another cause does. The regression only sees how much an order trades. Fills that fail just when the
+  price runs away have nothing to do with that.
+- What the order does to the prices after it. In the arena they stay as they were until the next promotion.
+- What the lesson costs. Only a large order shows what a large order does to the price, and in the arena it is free.
 
 ## 5. The gate
 

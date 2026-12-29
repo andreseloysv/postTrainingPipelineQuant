@@ -29,6 +29,7 @@ The page opens with a recorded run of the real model. *Guided tour* explains it 
 | `fast`   | five softmax heads, no language model | synthetic                   | 10 seconds                               |
 | `laptop` | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                   | 3 to 4 hours, about 4 GB of memory       |
 | `orders` | the same, with every order graded     | synthetic                   | 40 to 55 minutes, about 4 GB of memory   |
+| `fills`  | the same, corrected by real orders    | synthetic, with hidden costs | FILLS_TIME |
 | `real`   | five softmax heads                    | Binance, five coins, hourly | 20 seconds, the first time a minute more |
 | `gpu`    | Qwen3.5 4B on a training service      | Binance, five coins, hourly | billed by the service                    |
 
@@ -59,7 +60,8 @@ flowchart LR
    contexts are compacted and have lost the rule that an order needs `is_done`.
 4. **Training.** Every order is traded on the hidden future, after fees, slippage and a charge for risk. Answers to the
    same window are compared with each other, so a lucky market teaches nothing. In the run `orders` the model writes
-   nothing in training: all 49 orders of a list are traded, and it learns from the whole table at once.
+   nothing in training: all 49 orders of a list are traded, and it learns from the whole table at once. In the run
+   `fills` one order per window is really placed, and it shows what such a replay misses.
 5. **Gate.** A checkpoint is promoted only if it beats the champion and the best fixed rule, has a deflated Sharpe ratio
    above 95%, cannot see the future, finishes its orders and still speaks the same language. Every look at the same
    exam raises the bar.
@@ -135,6 +137,8 @@ gate refused all ten. By the end the policy had learned to stay out.
   no evidence of profit anywhere.
 - On real prices only the fast policy has been trained. It found nothing that is worth trading after costs, and the
   gate refused every checkpoint. That is the answer a gate should give.
+- The orders that are "really placed" in the run `fills` are placed in the arena, which hides a cost from the replay. No
+  order was ever sent to an exchange.
 - The path to GPUs is tested against a stand-in of the service's client, never against the service itself.
 
 ## To a large model on GPUs
@@ -159,8 +163,10 @@ the path. Another service or a cluster of your own needs one more class with the
 - The training ran with two seeds. Both learned to see the traps, on different paths. Two runs are no statistics.
 - What the model does in a trend depends on the seed. With seed 12 its exams use breakouts, which earn a little less
   there than momentum. With seed 11 it found momentum.
-- With every order graded the model learns only orders from a list, and the market of a window has to be known, so that
-  it can be played again. Backtests and real fills need the answers it writes itself.
+- With every order graded the model learns only orders from a list. When a backtest pays it can only learn from answers
+  that it writes itself.
+- What a replay misses is learned from how much an order trades. A gap with another cause stays, for example fills that
+  fail just when the price runs away.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects

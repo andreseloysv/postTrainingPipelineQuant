@@ -317,6 +317,9 @@ td {
   margin-top: var(--space-xl);
   max-width: 92ch;
 }
+.every .quiet + .quiet {
+  margin-top: var(--space-md);
+}
 
 .rule .wrap {
   align-items: center;
