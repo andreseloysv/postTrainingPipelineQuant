@@ -101,6 +101,23 @@ export function captured(state) {
   return state.eval && best > 0 ? state.eval.score / best : null;
 }
 
+/** Since the first promotion some setups are traps, and nothing tells the policy which. For the exam that met the
+ *  first ones and for every checkpoint after it: the step, and how many windows of each kind there were and in
+ *  which share of them it stayed out. */
+export function caution({ run, evals, markets }) {
+  const rows = [];
+  for (const { step, label, generation, choices } of run?.regimes ? evals : []) {
+    const { trap, regime } = markets.find((m) => m.generation === generation).windows;
+    if (!trap.some(Boolean) || (label !== "checkpoint" && rows.length)) continue;
+    const kind = (i) => (trap[i] ? "traps" : regime[i] < run.regimes.length - 1 ? "real" : "noise");
+    const seen = { traps: [], real: [], noise: [] };
+    choices.forEach((choice, i) => seen[kind(i)].push(run.strategies[choice] === "flat"));
+    const count = (all) => ({ windows: all.length, out: all.filter(Boolean).length / all.length });
+    rows.push({ step, traps: count(seen.traps), real: count(seen.real), noise: count(seen.noise) });
+  }
+  return rows;
+}
+
 /** Every market so far, with the policy that keeps learning at its last exam there, and the first
  *  champion, which is never trained again, on the same windows. */
 export function rivals({ evals, league, promotions }) {

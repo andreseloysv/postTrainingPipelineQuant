@@ -11,12 +11,21 @@ import pytest
 ROOT = Path(__file__).parent.parent
 
 
-@pytest.fixture(scope="module")
-def script():
-    spec = importlib.util.spec_from_file_location("site_build", ROOT / "site/build.py")
+def load(name, file):
+    spec = importlib.util.spec_from_file_location(name, ROOT / file)
     module = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture(scope="module")
+def script():
+    return load("site_build", "site/build.py")
+
+
+@pytest.fixture(scope="module")
+def shown(script):
+    return script.Run.all()[script.SHOWN]
 
 
 @pytest.fixture(scope="module")
@@ -26,12 +35,10 @@ def built(script, tmp_path_factory):
     return folder
 
 
-def test_the_page_says_what_the_recordings_say(script, built):
+def test_the_page_says_what_the_recording_says(script, shown, built):
     page = (built / "index.html").read_text()
-    for run in script.Run.all().values():
-        if run.file.startswith("qwen"):
-            for exam in (run.exams("base model")[0], run.exams("start")[0], run.exams()[-1]):
-                assert script.signed(exam["score"]) in page
+    for exam in (*shown.exams("base model"), *shown.exams("start"), *shown.exams()[-1:], *shown.of("promoted")):
+        assert script.signed(exam["score"]) in page
     assert "{{" not in page and "{{" not in (built / "notes/index.html").read_text()
 
 
@@ -39,6 +46,19 @@ def test_the_page_takes_its_other_numbers_from_the_notes():
     notes = (ROOT / "docs/design.md").read_text()
     shares = set(re.findall(r"[\d.]+%", (ROOT / "site/index.html").read_text()))
     assert len(shares) > 8 and {share for share in shares if share not in notes} == set()
+
+
+def test_the_readme_has_the_same_table(script, shown):
+    lines = (ROOT / "README.md").read_text().splitlines()
+    rows = [[cell.strip(" *") for cell in line.strip("|").split("|")] for line in lines if line.startswith("|")]
+    for (market, *numbers), rules in zip(script.league(shown), script.BY_HAND, strict=True):
+        assert [str(market or "original"), *map(script.signed, (*numbers, rules))] in rows
+
+
+def test_the_rules_written_by_hand_earn_what_the_page_says(script, shown):
+    rows = [(a.mean(), b.mean()) for _, a, b in load("measure", "benchmarks/measure.py").by_hand(shown.events)]
+    assert [round(plain, 3) for plain, _ in rows] == list(script.BY_HAND)
+    assert [round(updated, 3) for _, updated in rows] == list(script.BY_HAND_UPDATED)
 
 
 def test_the_replay_works_without_a_server(built):
@@ -49,7 +69,7 @@ def test_the_replay_works_without_a_server(built):
 
 def test_the_loop_of_the_first_screen_shows_a_promotion(script, built):
     events = json.loads((built / "loop.json").read_text())
-    first, last = script.LOOP["steps"]
+    first, last = script.LOOP
     assert events[0]["type"] == "started"
     played = [event for event in events if event["step"] >= first]
     assert events[-len(played) :] == played and played[-1]["step"] == last

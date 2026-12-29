@@ -31,10 +31,16 @@ LINKS = {
     "files": f"{CODE}/blob/main",
 }
 
-SHOWN = "qwen3-seed-12.json.gz"  # the run that the explanations take their numbers from
-EXAMPLE = {"file": "qwen3-seed-12.json.gz", "step": 53, "window": 10}  # its six answers disagree
-LOOP = {"file": "qwen3-seed-12.json.gz", "steps": (319, 321)}  # around a promotion
+SHOWN = "qwen3-seed-12-warm.json.gz"  # the run that the page tells about
+OLDER = "qwen3-seed-12.json.gz"  # the same seed, before the warm start wrote one of the answers
+EXAMPLE = {"step": 48, "window": 2}  # its six answers disagree
+LOOP = (279, 281)  # around a promotion
 # img/loop.webp and img/og.jpg show the moment before these steps. Take them again when the steps change.
+
+# Two rules that a person can write, in every market of that run: as they are, and with a line about volume and half the
+# size. `measure.py byhand` prints these numbers, and a test compares them.
+BY_HAND = (0.185, 0.066, -0.051, -0.085, -0.123, -0.177)
+BY_HAND_UPDATED = (0.109, 0.136, 0.072, 0.093, 0.084, 0.047)
 
 RIGHT = '<svg class="verdict passed" viewBox="0 0 16 16" role="img" aria-label="passed"><path d="m2.5 8.5 3.5 3.5 7.5-8"/></svg>'
 WRONG = '<svg class="verdict failed" viewBox="0 0 16 16" role="img" aria-label="failed"><path d="m3.5 3.5 9 9m0-9-9 9"/></svg>'
@@ -52,15 +58,20 @@ class Run:
     @classmethod
     def all(cls) -> dict[str, Run]:
         folder = PAGE / "recorded"
-        listed = json.loads((folder / "index.json").read_text())
+        index = json.loads((folder / "index.json").read_text())
         unpack = lambda file: json.loads(gzip.decompress((folder / file).read_bytes()))["events"]  # noqa: E731
-        return {entry["file"]: cls(entry["file"], entry["name"], unpack(entry["file"])) for entry in listed}
+        return {entry["file"]: cls(entry["file"], entry["name"], unpack(entry["file"])) for entry in index}
 
     def of(self, type_: str) -> list[dict]:
         return [event for event in self.events if event["type"] == type_]
 
     def exams(self, label: str = "checkpoint") -> list[dict]:
         return [event for event in self.of("eval") if event["label"] == label]
+
+    def own_answers(self) -> list[tuple[int, list[dict]]]:
+        """[step, answers of the policy in training], without those of the warm start."""
+        own = lambda group: [answer for answer in group["samples"] if not answer.get("guest")]  # noqa: E731
+        return [(e["step"], [answer for group in e["groups"] for answer in own(group)]) for e in self.of("episodes")]
 
     @property
     def config(self) -> dict:
@@ -84,14 +95,15 @@ def percent(share: float) -> str:
     return f"{share:.0%}"
 
 
+def listed(things: list) -> str:
+    """1, 2 and 3"""
+    *most, last = map(str, things)
+    return f"{', '.join(most)} and {last}" if most else last
+
+
 def code(text: str) -> str:
     """Escaped, and a long call breaks between its arguments instead of inside a word."""
     return escape(text).replace(",&quot;", ",<wbr>&quot;")
-
-
-def right_strategy(exam: dict) -> str:
-    """The regimes are in the order of their right strategies, so the right choices are on the diagonal."""
-    return f"{sum(exam['matrix'][k][k] for k in range(4))} of {len(exam['rewards'])}"
 
 
 def table(heads: list[str], rows: list[list[str]], words: int = 1, kind: str = "") -> str:
@@ -116,25 +128,75 @@ def curve(run: Run) -> dict:
     }
 
 
-def result(run: Run, k: int) -> str:
-    """One run of the language model: its chart and its key moments."""
-    last = run.exams()[-1]
+def result(run: Run) -> str:
+    """The run of the language model: its chart and its key moments."""
+    possible = {market["generation"]: market["oracle"] for market in run.of("market")}
+    passed = {event["step"]: event["passed"] for event in run.of("gate")}
     moments = [("Untrained", run.exams("base model")[0]), ("After the warm start", run.exams("start")[0])]
-    for promoted, after in zip(run.of("promoted"), run.exams("after adaptation"), strict=True):
-        exam = next(e for e in run.exams() if e["step"] == promoted["step"])
-        moments += [(f"Step {promoted['step']}, promoted", exam), ("The same policy, market adapted", after)]
-    if last["step"] not in {p["step"] for p in run.of("promoted")}:
+    moments += [(f"Step {e['step']}, promoted", e) for e in run.exams() if passed[e["step"]]]
+    last = run.exams()[-1]
+    if not passed[last["step"]]:
         moments.append((f"Step {last['step']}, refused", last))
-    rows = [[name, signed(exam["score"]), right_strategy(exam)] for name, exam in moments]
+    rows = [[name, signed(exam["score"]), signed(possible[exam["generation"]])] for name, exam in moments]
     return f"""<article class="run">
       <h3>{escape(run.name)}</h3>
       <p class="quiet">
         {run.steps} steps in {run.minutes} minutes, {len(last['rewards'])} unseen windows per market.
         <a href="replay/?run={run.file}&amp;speed=64">Watch it in under a minute</a>
       </p>
-      <div class="chart-slot" data-chart="curve" data-run="{k}"></div>
-      {table(["Exam", "Reward", "Right strategy"], rows)}
+      <div class="chart-slot" data-chart="curve"></div>
+      {table(["Exam", "Reward", "Best possible"], rows)}
     </article>"""
+
+
+def traps(run: Run) -> list[list[float]]:
+    """[step, share of the traps in which the model stayed out, the same for real setups]: at the promotion that
+    plants the first ones, and at every exam after it."""
+    rows, windows = [], None
+    flat = run.of("started")[0]["strategies"].index("flat")
+    noise = len(run.of("started")[0]["regimes"]) - 1  # the last state has no setup
+    for event in run.events:
+        if event["type"] == "market":
+            windows = list(zip(event["windows"]["trap"], event["windows"]["regime"], strict=True))
+        elif event["type"] == "eval" and any(trap for trap, _ in windows) and (event["label"] == "checkpoint" or not rows):
+            out = [choice == flat for choice in event["choices"]]
+            of_traps = [o for o, (trap, _) in zip(out, windows, strict=True) if trap]
+            of_real = [o for o, (trap, state) in zip(out, windows, strict=True) if not trap and state != noise]
+            rows.append([event["step"], sum(of_traps) / len(of_traps), sum(of_real) / len(of_real)])
+    return rows
+
+
+def tried(run: Run, block: int = 10) -> list[list[float]]:
+    """[step, share of the policy's own answers that trade momentum], in blocks of steps."""
+    steps = run.own_answers()
+    rows = []
+    for k in range(0, len(steps), block):
+        answers = [answer for _, some in steps[k : k + block] for answer in some]
+        rows.append([steps[k : k + block][-1][0], sum(_trades(a, "momentum") for a in answers) / len(answers)])
+    return rows
+
+
+def _trades(answer: dict, strategy: str) -> bool:
+    return bool(answer["order"]) and answer["order"]["strategy"] == strategy
+
+
+def before_and_now(before: Run, now: Run) -> dict[str, str]:
+    """The same seed with and without an answer of the warm start in every window."""
+    assert before.config["seed"] == now.config["seed"] and before.config["steps"] == now.config["steps"]
+    lost = 1 + max(step for step, answers in before.own_answers() if any(_trades(a, "momentum") for a in answers))
+    assert lost < before.steps / 2
+    first = now.of("promoted")[0]["step"]  # until then both runs trade in the same market, on the same windows
+    score = lambda run: next(e["score"] for e in run.exams() if e["step"] == first)  # noqa: E731
+    drift = lambda run: max(c["value"] for g in run.of("gate") for c in g["checks"] if "language" in c["name"])  # noqa: E731
+    rows = [
+        [f"Exam at step {first}, same windows", *(signed(score(run)) for run in (before, now))],
+        ["Promotions", *(str(len(run.of("promoted"))) for run in (before, now))],
+        ["Stays out of traps, last exam", *(percent(traps(run)[-1][1]) for run in (before, now))],
+        ["Stays out of real setups", *(percent(traps(run)[-1][2]) for run in (before, now))],
+        ["Drift in nats, highest exam", *(f"{drift(run):.1f}" for run in (before, now))],
+        ["Minutes on the laptop", *(str(run.minutes) for run in (before, now))],
+    ]
+    return {"lost.step": str(lost), "fix": table(["Same seed, 360 steps", "Before", "Now"], rows)}
 
 
 def stations(run: Run) -> dict[str, str]:
@@ -145,10 +207,10 @@ def stations(run: Run) -> dict[str, str]:
     rows = [
         ("market", "Market", "Synthetic prices with three planted edges, so the right answer is known", ", ".join(states)),
         ("tasks", "Tasks", "A stretch of prices becomes a few scale-free numbers, each with its meaning in words", f"{rl['tasks']} windows per step"),
-        ("answers", "Answers", "The model may run a backtest, then it has to finish with one order", f"{rl['samples']} answers per window"),
+        ("answers", "Answers", "The model may run a backtest, then it has to finish with one order", f"{rl['samples']} per window, {rl['warm_samples']} of them by the warm start"),
         ("model", "Training", "Every order is traded on the hidden future, the best of a window gets the credit", f"{market['futures']} futures per order"),
         ("gate", "Gate", "Six checks on windows it never trained on decide about a promotion", f"every {exam['every']} steps, {exam['tasks']} windows"),
-        ("league", "League", "The champion’s edges shrink, traps appear, and the loop goes on in a harder market", f"promoted at step {' and '.join(promoted)}" if promoted else "no champion yet"),
+        ("league", "League", "The champion’s edges shrink, traps appear, and the loop goes on in a harder market", f"promoted at steps {listed(promoted)}"),
     ]  # fmt: skip
     cells = [[f'<a href="replay/?run={run.file}#{key}">{name}</a>', what, setting] for key, name, what, setting in rows]
     return {
@@ -169,7 +231,9 @@ def example(run: Run) -> dict[str, str]:
         elif order["strategy"] == "flat":
             text = "flat, stay out"
         else:
-            text = f"{order['strategy']} over {order['lookback']} bars, size {order['size']}"
+            text = f"{order['strategy']} over {order['lookback']} bars, size {order['size']:g}"
+        if answer.get("guest"):
+            text += "<small>by the warm start</small>"
         rows.append([text, signed(answer["reward"], 2), signed(answer["advantage"], 2)])
     best = max(group["samples"], key=lambda a: a["reward"])
     again = sum('"is_done":false' in answer["turns"][0]["text"] for answer in group["samples"])
@@ -184,15 +248,6 @@ def example(run: Run) -> dict[str, str]:
         "example.window": str(EXAMPLE["window"] + 1),
         "example.link": f"replay/?run={run.file}&amp;step={EXAMPLE['step']}&amp;window={EXAMPLE['window'] + 1}",
     }
-
-
-def differences(run: Run) -> dict[str, str]:
-    """What the run did that the other one did not. It lost a strategy, and saw two new markets."""
-    tried = lambda e: {a["order"]["strategy"] for group in e["groups"] for a in group["samples"] if a["order"]}  # noqa: E731
-    lost = 1 + max(e["step"] for e in run.of("episodes") if "momentum" in tried(e))
-    assert lost < run.steps / 2
-    _, _, learning, frozen = league(run)[-1]
-    return {"lost.step": str(lost), "model.learning": signed(learning), "model.frozen": signed(frozen)}
 
 
 def last_lines(run: Run) -> dict[str, str]:
@@ -237,7 +292,7 @@ def gate(run: Run) -> dict[str, str]:
             cells.append(f"{style(check['value'])} {RIGHT if check['passed'] else WRONG}")
         rows.append([f"<b>{name[0].upper() + name[1:]}</b><span>{why}</span>", limit, *cells])
     heads = ["Check", "Needs", *(f"Step {g['step']}, {'promoted' if g['passed'] else 'refused'}" for g in shown)]
-    return {"gate": table(heads, rows, kind="checks-table"), "gate.seed": str(run.config["seed"])}
+    return {"gate": table(heads, rows, kind="checks-table")}
 
 
 def league(run: Run) -> list[list[float]]:
@@ -246,6 +301,29 @@ def league(run: Run) -> list[list[float]]:
     frozen = {0: run.of("promoted")[0]["score"]} | {e["generation"]: e["frozen"] for e in run.of("league")}
     learning = {0: frozen[0]} | {e["generation"]: last.get(e["generation"], e["current"]) for e in run.of("league")}
     return [[m["generation"], m["oracle"], learning[m["generation"]], frozen[m["generation"]]] for m in run.of("market")]
+
+
+def rivals(run: Run, fast: Run) -> dict[str, str]:
+    """The policy that keeps learning, its first champion and the rules that a person wrote, in every market."""
+    rows = [[*row, rules] for row, rules in zip(league(run), BY_HAND, strict=True)]
+    names = ["0, original", *(str(row[0]) for row in rows[1:])]
+    heads = ["Market", "Best possible", "Keeps learning", "Frozen", "By hand"]
+    small = league(fast)
+    return {
+        "league": table(heads, [[name, *map(signed, row[1:])] for name, row in zip(names, rows, strict=True)]),
+        "hand.updated": signed(BY_HAND_UPDATED[-1]),
+        "model.last": signed(rows[-1][2]),
+        "fast.first": signed(small[0][3]),
+        "fast.last": signed(small[-1][3]),
+        "fast.promoted": ("never", "once", "twice", "three times")[len(small) - 1],
+    }
+
+
+def trapped(run: Run) -> dict[str, str]:
+    rows = traps(run)
+    blind = max(step for step, of_traps, _ in rows if of_traps == 0)
+    step, of_traps, of_real = rows[-1]
+    return {"traps.blind": str(blind), "traps.step": str(step), "traps.out": percent(of_traps), "traps.real": percent(of_real)}
 
 
 def real_prices(run: Run) -> dict[str, str]:
@@ -284,6 +362,7 @@ def notes() -> dict[str, str]:
     text = (ROOT / "docs/design.md").read_text()
     text = text.split("\n", 2)[2]  # the page has its own title
     text = text.replace("](../", f"]({LINKS['files']}/")
+    text = re.sub(r"\]\(#\d+-", "](#", text)  # GitHub keeps the number of a heading in its address
     parser = MarkdownIt("commonmark", {"typographer": True}).enable(["table", "smartquotes"])
     tokens = parser.parse(text)
     contents = []
@@ -330,8 +409,7 @@ def build(folder: Path) -> None:
             sys.exit(f"{folder} exists and was not made by this script")
         shutil.rmtree(folder)
     runs = Run.all()
-    qwen = [run for file, run in runs.items() if file.startswith("qwen")]
-    shown, fast, real = runs[SHOWN], runs["fast.json.gz"], runs["real.json.gz"]
+    shown, older, fast, real = runs[SHOWN], runs[OLDER], runs["fast.json.gz"], runs["real.json.gz"]
 
     shutil.copytree(PAGE, folder / "replay")
     page = folder / "replay/index.html"
@@ -342,34 +420,32 @@ def build(folder: Path) -> None:
         shutil.copy(HERE / name, folder / name)
 
     dump = lambda value: json.dumps(value, separators=(",", ":"), ensure_ascii=False)  # noqa: E731
-    (folder / "loop.json").write_text(dump(excerpt(runs[LOOP["file"]], *LOOP["steps"])))
+    (folder / "loop.json").write_text(dump(excerpt(shown, *LOOP)))
     prices = [event for event in real.events if event["type"] in ("started", "market")]
     (folder / "prices.json").write_text(dump(prices))
 
-    window = next(e for e in runs[EXAMPLE["file"]].of("tasks") if e["step"] == EXAMPLE["step"])["tasks"][EXAMPLE["window"]]
-    generations = league(fast)
+    window = next(e for e in shown.of("tasks") if e["step"] == EXAMPLE["step"])["tasks"][EXAMPLE["window"]]
     data = {
-        "runs": [curve(run) for run in qwen],
-        "league": generations,
+        "curve": curve(shown),
+        "traps": traps(shown),
+        "league": [[*row, rules] for row, rules in zip(league(shown), BY_HAND, strict=True)],
+        "tried": {"before": tried(older), "now": tried(shown)},
         "window": {"path": window["path"], "ahead": window["ahead"]},
-        "loop": LOOP["steps"][0],
+        "loop": LOOP[0],
     }
-    names = ["original", *(str(g[0]) for g in generations[1:])]
     values = {
         **LINKS,
         "data": dump(data).replace("<", "\\u003c"),
-        "runs": "".join(result(run, k) for k, run in enumerate(qwen)),
-        "runs.count": str(len(qwen)),
+        "result": result(shown),
         "finishing": finishing(shown),
-        "loop.steps": f"{LOOP['steps'][0]} to {LOOP['steps'][1]}",
-        "loop.run": runs[LOOP["file"]].name,
-        "league": table(
-            ["Market", "Best possible", "Keeps learning", "Frozen"],
-            [[name, *(signed(v) for v in row[1:])] for name, row in zip(names, generations, strict=True)],
-        ),
+        "loop.steps": f"{LOOP[0]} to {LOOP[1]}",
+        "loop.run": shown.name,
+        "older": OLDER,
+        **trapped(shown),
+        **rivals(shown, fast),
+        **before_and_now(older, shown),
         **stations(shown),
-        **example(runs[EXAMPLE["file"]]),
-        **differences(shown),
+        **example(shown),
         **last_lines(shown),
         **gate(shown),
         **real_prices(real),

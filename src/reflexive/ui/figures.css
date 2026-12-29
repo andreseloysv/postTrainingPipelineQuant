@@ -176,6 +176,11 @@ td button {
   text-align: left;
   cursor: pointer;
 }
+td small {
+  display: block;
+  color: var(--dim);
+  font-size: var(--small);
+}
 details {
   margin-top: var(--space-sm);
   color: var(--dim);

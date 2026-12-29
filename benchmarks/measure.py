@@ -7,9 +7,13 @@ uv run python benchmarks/measure.py coins     why five coins are not five observ
 uv run python benchmarks/measure.py exam      how many windows an exam needs
 uv run python benchmarks/measure.py leak      whether the test for looking ahead raises false alarms
 uv run python benchmarks/measure.py credit    which strategies survive until windows can be told apart
+uv run python benchmarks/measure.py guests    whether a strategy that died out comes back
 uv run python benchmarks/measure.py signal    how clearly the answers of the language model say what is better
 uv run python benchmarks/measure.py drift     what the charge for drifting does
 uv run python benchmarks/measure.py regrade   whether the current gate would decide the recorded exams differently
+uv run python benchmarks/measure.py byhand    how long a rule written by hand keeps up with the language model
+uv run python benchmarks/measure.py traps     whether the language model learned to see the traps
+uv run python benchmarks/measure.py rule      whether its first order is complete, with and without the rule in context
 """
 
 from __future__ import annotations
@@ -28,8 +32,8 @@ from types import SimpleNamespace
 import numpy as np
 
 from reflexive.config import RL, Config, Eval, Market
-from reflexive.env.harness import Episode, Order
-from reflexive.env.tasks import ArenaForge
+from reflexive.env.harness import BadCall, Episode, Order, describe, parse
+from reflexive.env.tasks import ArenaForge, Task
 from reflexive.evals.evaluate import order_rewards, placebo, yardsticks
 from reflexive.evals.gate import decide
 from reflexive.evals.stats import deflated_sharpe, paired_gain, per_moment, sharpe
@@ -39,7 +43,7 @@ from reflexive.market.features import FEATURES
 from reflexive.market.real import RealForge
 from reflexive.pipeline import Pipeline
 from reflexive.policy.linear import LinearPolicy
-from reflexive.rl.grpo import advantages, luck_share
+from reflexive.rl.grpo import advantages, drawn, luck_share, softmax
 from reflexive.rl.rollout import judge, run_episodes
 from reflexive.rl.warmup import LOOKBACKS, SIZES
 from reflexive.server import PAGE
@@ -213,12 +217,18 @@ def leak() -> None:
         print(f"{STRATEGIES[strategy]:10} mean {z.mean():+.2f}  spread {z.std():.2f}  beyond 3: {np.mean(np.abs(z) > 3):.1%} of {len(z)}")
 
 
-def credit(weight: float = 0.1) -> None:
-    """Where a policy settles that cannot tell windows apart yet. A language model starts out like that."""
+@cache
+def _earned() -> tuple[np.ndarray, list[Task]]:
+    """[strategies, their settings, windows]: what every order earns in 800 windows of the arena."""
     config = Config(market=Market(futures=64))
     tasks = ArenaForge(config, MarketParams()).train(1, 800)
     grid = [Order(s, lb, size) for s, lb, size in product(range(4), LOOKBACKS, SIZES)]
-    each = order_rewards(tasks, grid, config).reshape(4, -1, len(tasks))
+    return order_rewards(tasks, grid, config).reshape(4, -1, len(tasks)), tasks
+
+
+def credit(weight: float = 0.1) -> None:
+    """Where a policy settles that cannot tell windows apart yet. A language model starts out like that."""
+    each, tasks = _earned()
     earns = each.mean(axis=1)
 
     def settled(value: np.ndarray) -> np.ndarray:
@@ -238,6 +248,38 @@ def credit(weight: float = 0.1) -> None:
         print(f"{'its best order, ' + state:26}" + "".join(f"{v:>+11.2f}" for v in best))
 
 
+def _blind(job: tuple[int, bool, int], steps: int = 1500, weight: float = 0.1, answers: int = 6) -> np.ndarray:
+    """A policy that cannot tell windows apart learns to pick a strategy, from 12 windows per step like the
+    language model. `guests` answers to each window come from the warm start, which picks at random. In the
+    end the shares of the four strategies, averaged over the last 500 steps."""
+    guests, extinct, seed = job
+    rng, rewards = np.random.default_rng(seed), _earned()[0].mean(axis=1)
+    z = np.log([1e-6, 1e-6, 0.5, 0.5]) if extinct else np.zeros(4)
+    shares = np.zeros((steps, 4))
+    for step in range(steps):
+        p = shares[step] = softmax(z[None])[0]
+        windows = rng.integers(0, rewards.shape[1], (12, 1))
+        picks = np.hstack([rng.choice(4, (12, answers - guests), p=p), rng.integers(0, 4, (12, guests))])
+        drift = np.log(p[picks] / 0.25)
+        mixed = drawn(drift, guests)
+        credit = advantages(rewards[picks, windows] - weight * mixed, "softmax", weight, drift - mixed)
+        z += 0.3 * np.array([(credit * ((picks == k) - p[k])).mean() for k in range(4)])
+    return shares[-500:].mean(axis=0)
+
+
+def guests(seeds: int = 8) -> None:
+    """Momentum and reversion have died out. Do they come back, and does the policy settle where it does from
+    an even start?"""
+    jobs = [(*case, seed) for case in ((0, False), (0, True), (1, False), (1, True)) for seed in range(seeds)]
+    with Pool(4) as pool:
+        rows = np.array(pool.map(_blind, jobs)).reshape(4, seeds, 4).mean(axis=1)
+    print(" " * 58 + "".join(f"{name:>11}" for name in STRATEGIES))
+    names = ("policy writes all 6 answers, even start", "policy writes all 6 answers, two died out",
+             "warm start writes 1 of the 6, even start", "warm start writes 1 of the 6, two died out")  # fmt: skip
+    for name, shares in zip(names, rows, strict=True):
+        print(f"{name:58}" + "".join(f"{share:>11.1%}" for share in shares))
+
+
 def _recorded(names: str) -> Iterator[tuple[str, list[dict]]]:
     for file in sorted((PAGE / "recorded").glob(f"{names}.json.gz")):
         yield file.name.removesuffix(".json.gz"), json.loads(gzip.decompress(file.read_bytes()))["events"]
@@ -253,7 +295,7 @@ def signal() -> None:
             if event["type"] == "tasks":
                 states = [REGIMES.index(task["regime"]) for task in event["tasks"]]
             if event["type"] == "episodes":
-                groups = [group["samples"] for group in event["groups"]]
+                groups = [[answer for answer in group["samples"] if not answer.get("guest")] for group in event["groups"]]
                 value = np.array([[answer["reward"] - answer["penalty"] for answer in group] for group in groups])
                 usual, softmax = advantages(value, "centered"), advantages(value, "softmax", 0.1)
                 rows += [
@@ -335,11 +377,104 @@ def regrade() -> None:
                 passed.append((event["passed"], again.passed))
         then, now = np.sum(passed, axis=0)
         changed = sum(a != b for a, b in passed)
-        print(f"{name:16} {len(passed)} exams, {then} promoted then, {now} by the current gate, {changed} decisions differ")
+        print(f"{name:20}{len(passed)} exams, {then} promoted then, {now} by the current gate, {changed} decisions differ")
+
+
+def _by_hand(window: Task, updated: bool = False) -> Order:
+    """Trade what the words of the snapshot point at: everything where they are strong, else a quarter.
+    `updated` is what a person can add who has understood the traps: stay out at low volume, and bet half."""
+    text = describe(window)
+    if not (updated and "low volume" in text):
+        for sign, strong, strategy, lookback in (
+            ("quiet", "very quiet", "breakout", 48),
+            ("moves revert", "moves revert strongly", "reversion", 96),
+            ("strong trend", "very strong trend", "momentum", 96),
+        ):
+            if sign in text:
+                size = 1.0 if strong in text else 0.25
+                return Order(STRATEGIES.index(strategy), lookback, size / 2 if updated else size)
+    return Order(STRATEGIES.index("flat"), 24, 0.0)
+
+
+def by_hand(events: list[dict]) -> Iterator[tuple[int, np.ndarray, np.ndarray]]:
+    """What both rules earn on the windows of a run's exams, for each of its markets."""
+    settings = next(event["config"] for event in events if event["type"] == "started")
+    size, futures = settings["eval"]["tasks"], settings["eval"]["futures"]
+    config = Config(seed=settings["seed"], eval=Eval(tasks=size, futures=futures))
+    markets = [MarketParams()] + [
+        MarketParams(tuple(event["edges_after"]), tuple(event["traps_after"]), generation=event["generation"])
+        for event in events
+        if event["type"] == "promoted"
+    ]
+    for market in markets:
+        windows = ArenaForge(config, market).held_out(size)
+        plain, updated = (
+            np.array([judge(Episode(w, 0, 1, order=_by_hand(w, more)), config).reward for w in windows])
+            for more in (False, True)
+        )
+        yield market.generation, plain, updated
+
+
+def byhand() -> None:
+    """Rules that a person can write after reading the instructions, in every market that the recorded language
+    model traded. The model is measured at its last exam there."""
+    print(f"{'':20}{'market':>8}{'by hand':>10}{'error':>8}{'updated':>10}{'model':>9}{'fixed':>9}{'best':>9}")
+    for name, events in _recorded("qwen*"):
+        model = {event["generation"]: np.mean(event["rewards"]) for event in events if event["type"] == "eval"}
+        markets = (event for event in events if event["type"] == "market")
+        for (k, plain, updated), marks in zip(by_hand(events), markets, strict=True):
+            print(f"{name:20}{k:>8}{plain.mean():>+10.3f}{plain.std() / len(plain)**0.5:>8.3f}{updated.mean():>+10.3f}"
+                  f"{model[k]:>+9.3f}{marks['fixed']:>+9.3f}{marks['oracle']:>+9.3f}")  # fmt: skip
+
+
+def traps() -> None:
+    """After the first promotion some setups are traps, and only fading volume gives them away. Nothing tells the
+    model so. In which share of the traps does it stay out, and in which share of the real setups?"""
+    print(f"{'':20}{'step':>6}{'market':>8}{'traps':>8}{'stays out of traps':>21}{'of real setups':>17}")
+    for name, events in _recorded("qwen*"):
+        for event in events:
+            if event["type"] == "market":
+                windows = event["windows"]
+                trap = np.array(windows["trap"], bool)
+                real = ~trap & (np.array(windows["regime"]) < len(REGIMES) - 1)  # the last state has no setup
+            elif event["type"] == "eval" and trap.any():
+                out = np.array(event["choices"]) == STRATEGIES.index("flat")
+                print(f"{name:20}{event['step']:>6}{event['generation']:>8}{trap.sum():>8}{out[trap].mean():>21.0%}"
+                      f"{out[real].mean():>17.0%}  {event['label']}")  # fmt: skip
+
+
+def _first_order_is_done(answer: dict) -> bool:
+    for turn in answer["turns"]:
+        try:
+            call = parse(turn["text"])
+        except BadCall:
+            continue
+        if call.tool == "order":
+            return call.is_done
+    return False
+
+
+def rule() -> None:
+    """An order without `is_done` is answered with "order staged, not finished", so a second turn can save it. This
+    counts the first order alone, before anything can remind the model. Sampled answers of the training."""
+    print(f"{'':20}{'steps':>10}{'rule in context':>17}{'rule lost':>11}   answers whose first order is complete")
+    for name, events in _recorded("qwen*"):
+        first = {}
+        for event in events:
+            if event["type"] == "tasks":
+                lost = [task["compacted"] for task in event["tasks"]]
+            if event["type"] == "episodes":
+                for was_lost, group in zip(lost, event["groups"], strict=True):
+                    own = [_first_order_is_done(answer) for answer in group["samples"] if not answer.get("guest")]
+                    first.setdefault((event["step"] - 1) // 40, ([], []))[was_lost].extend(own)
+        for block, (given, lost) in first.items():
+            steps = f"{block * 40 + 1}-{block * 40 + 40}"
+            print(f"{name:20}{steps:>10}{np.mean(given):>17.1%}{np.mean(lost):>11.1%}")
 
 
 if __name__ == "__main__":
-    measurements = {f.__name__: f for f in (words, baseline, looks, coins, exam, leak, credit, signal, drift, regrade)}
+    everything = (words, baseline, looks, coins, exam, leak, credit, guests, signal, drift, regrade, byhand, traps, rule)
+    measurements = {f.__name__: f for f in everything}
     if len(sys.argv) != 2 or sys.argv[1] not in measurements:
         sys.exit(__doc__)
     measurements[sys.argv[1]]()

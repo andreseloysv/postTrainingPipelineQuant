@@ -27,7 +27,7 @@ The page opens with a recorded run of the real model. *Guided tour* explains it 
 | Run      | What learns                           | Prices                      | Takes                                    |
 | -------- | ------------------------------------- | --------------------------- | ---------------------------------------- |
 | `fast`   | five softmax heads, no language model | synthetic                   | 10 seconds                               |
-| `laptop` | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                   | 2½ hours, about 4 GB of memory           |
+| `laptop` | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                   | 3 to 4 hours, about 4 GB of memory       |
 | `real`   | five softmax heads                    | Binance, five coins, hourly | 20 seconds, the first time a minute more |
 | `gpu`    | Qwen3.5 4B on a training service      | Binance, five coins, hourly | billed by the service                    |
 
@@ -71,36 +71,36 @@ The reasons and the measurements behind them are in [docs/design.md](docs/design
 Reward is the result per window in units of volatility, after costs and a charge for risk. Staying out earns 0, an order
 that is never finished −1.
 
-**A language model on a laptop.** Qwen3 0.6B, trained twice with different seeds. This is seed 12, 360 steps in 140
-minutes. Every number comes from 384 windows per market that it never trained on.
+**A language model on a laptop.** Qwen3 0.6B, 360 steps in four hours. It was promoted five times, and each promotion
+made the market harder. Every number comes from 384 windows per market that it never trained on:
 
-|                                                     | Reward     | One fixed rule | Best possible |
-| --------------------------------------------------- | ---------- | -------------- | ------------- |
-| untrained, finishes 1% of its orders                | −0.995     | +0.075         | +0.362        |
-| after the warm start, which only teaches the format | −0.530     | +0.075         | +0.362        |
-| step 240, promoted                                  | **+0.184** | +0.075         | +0.362        |
-| the same policy after the market has adapted        | +0.082     | +0.037         | +0.251        |
-| step 320, promoted again                            | **+0.118** | +0.037         | +0.251        |
-| the same policy after the market has adapted again  | +0.045     | +0.010         | +0.188        |
-| the first champion in that market, kept as it was   | −0.025     | +0.010         | +0.188        |
+| Market   | Best possible | The model, still learning | Its first champion, frozen | Ten lines by hand, never updated |
+| -------- | ------------- | ------------------------- | -------------------------- | -------------------------------- |
+| original | +0.362        | **+0.147**                | +0.147                     | +0.185                           |
+| 1        | +0.273        | **+0.116**                | +0.096                     | +0.066                           |
+| 2        | +0.184        | **+0.037**                | +0.002                     | −0.051                           |
+| 3        | +0.200        | **+0.073**                | +0.017                     | −0.085                           |
+| 4        | +0.179        | **+0.086**                | −0.013                     | −0.123                           |
+| 5        | +0.134        | **+0.037**                | −0.051                     | −0.177                           |
 
-Seed 11 is a shorter run with smaller exams, 240 steps in 107 minutes. It was promoted at step 60 with +0.189, and the
-new market took that down to −0.076. At step 240 it was back at +0.100, twice as much as the fixed rule. The gate still
-refused it: after nine looks at the same exam, neither its lead nor its profit was certain enough.
+Before all this the untrained model finished 1% of its orders and earned −0.995. The warm start only teaches the format,
+and with it the model earned −0.530.
 
-Both runs earn the same in the first market, with different policies. Seed 11 picked the right strategy in 136 of 192
-windows, although nobody ever tells it the state of a window. Seed 12 lost momentum at step 43, before it could tell
-trends apart, and traded them with breakouts from then on. [Why that happens](docs/design.md#4-learning), and what would
-prevent it, is in the design notes.
+**It learned to see the traps.** Every promotion plants setups that look right and turn against the trade. Only fading
+volume gives them away, and nothing tells the model so. At step 120 it walked into every trap. At step 360 it stayed out
+of 97% of them, and of 11% of the real setups. A person who has understood this can add a line about volume to the rules
+and keep up with the model. [The design notes](docs/design.md#1-a-market-with-a-known-answer-comes-first) have those
+numbers, too.
 
-**The loop, several times.** The fast policy is promoted three times in 240 steps. Its first champion is kept as it was:
+**A flaw, found and fixed.** In an earlier run with the same seed, momentum died out at step 43. What no answer tries
+earns no credit, so it could never come back. Now the warm start, which still tries everything, writes one of the six
+answers. That run had two promotions, this one has five, and the new last champion beats the old one in the last markets
+of both. Each version ran once with this seed, so luck may have its part.
+[What the change does, and what it does not](docs/design.md#4-learning).
 
-| Market   | Best possible | Keeps learning | First champion, frozen |
-| -------- | ------------- | -------------- | ---------------------- |
-| original | +0.326        | +0.155         | +0.155                 |
-| 1        | +0.261        | +0.144         | +0.085                 |
-| 2        | +0.176        | +0.071         | −0.008                 |
-| 3        | +0.132        | +0.047         | −0.057                 |
+The page has the older runs as well. Seed 11 was promoted at step 60 with +0.189, fell to −0.076 in the new market and
+was back at +0.100 after 240 steps. The fast policy goes through the same loop in ten seconds. It is promoted three
+times, and its frozen first champion falls from +0.155 to −0.057.
 
 **Real prices.** The fast policy learned from hourly prices of five coins and took ten exams on the summer of 2025. The
 gate refused all ten. By the end the policy had learned to stay out.
@@ -133,15 +133,16 @@ the path. Another service or a cluster of your own needs one more class with the
 
 ## Limits and next steps
 
-- A strategy that no answer tries any more cannot come back. One answer per window from the warm start would keep all of
-  them in play. This is the next change to the training itself.
+- The newest version of the training ran with one seed. Another one would show how much of its result is luck.
+- The model keeps trying momentum in training, but its exams trade trends with breakouts, which earn a little less
+  there.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects
   for answers that slightly older weights have written.
 - A run that was stopped cannot be resumed. Its champions are kept as adapters in `runs/`.
-- The environment is not yet packaged for other trainers. An adapter for
-  [verifiers](https://github.com/PrimeIntellect-ai/verifiers) would make it usable outside this repository.
+- The environment works only with this pipeline. An adapter for
+  [verifiers](https://github.com/PrimeIntellect-ai/verifiers) would open it to other trainers.
 
 ## Tests
 

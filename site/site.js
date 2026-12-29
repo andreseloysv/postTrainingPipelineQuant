@@ -1,11 +1,12 @@
 // The charts and the two 3D figures of the landing page. They are the ones of the replay.
 import { LineChart, legend } from "./replay/charts.js";
-import { signed } from "./replay/dom.js";
+import { percent, signed } from "./replay/dom.js";
 
 const $ = (id) => document.getElementById(id);
 const data = JSON.parse($("data").textContent);
 const LEARNING = "var(--learning)";
 const FROZEN = "var(--frozen)";
+const RULES = "var(--rules)";
 const wide = matchMedia("(min-width: 60rem)");
 
 // charts: on wide screens every line has its name at its end, on small ones above the picture ---------
@@ -14,7 +15,7 @@ const names = (slot, ...entries) => wide.matches || slot.append(legend(...entrie
 
 const charts = {
   curve(slot) {
-    const run = data.runs[Number(slot.dataset.run)];
+    const run = data.curve;
     names(slot, ["policy", "line", LEARNING], ["best possible, and one fixed rule below it", "dashes"]);
     const chart = new LineChart({
       height: wide.matches ? 380 : 280,
@@ -31,14 +32,51 @@ const charts = {
       ],
       flags: run.promoted.map(([x, generation]) => ({ x, name: `promoted, market ${generation}` })),
       range: [0, run.steps],
-      cover: data.runs.flatMap(({ policy, best }) => [...policy, ...best].map(([, reward]) => reward)),
+    });
+    return chart;
+  },
+
+  traps(slot) {
+    names(slot, ["out of the traps", "line", LEARNING], ["out of the real setups", "line", FROZEN]);
+    const chart = new LineChart({
+      height: wide.matches ? 380 : 280,
+      label: "Share of the traps and of the real setups in which the model stays out, at every exam",
+      names: wide.matches ? 156 : 0,
+      format: percent,
+      onPick: (step) => (location.href = `replay/?run=${data.curve.file}&step=${step}#gate`),
+    });
+    const line = (k) => data.traps.map((row) => [row[0], row[k]]);
+    chart.update({
+      series: [
+        { name: "out of the traps", color: LEARNING, points: line(1) },
+        { name: "out of the real setups", color: FROZEN, points: line(2) },
+      ],
+    });
+    return chart;
+  },
+
+  tried(slot) {
+    names(slot, ["now", "line", LEARNING], ["before", "line", FROZEN]);
+    const chart = new LineChart({
+      height: wide.matches ? 320 : 260,
+      label: "Share of the model's own answers that trade momentum, over training",
+      says: (step) => `Steps ${step - 9} to ${step}`,
+      names: wide.matches ? 64 : 0,
+      format: percent,
+    });
+    chart.update({
+      series: [
+        { name: "now", color: LEARNING, points: data.tried.now },
+        { name: "before", color: FROZEN, points: data.tried.before },
+      ],
+      range: [0, data.curve.steps],
     });
     return chart;
   },
 
   window(slot) {
     const { path, ahead } = data.window;
-    names(slot, ["past", "line", LEARNING], ["future", "line", "var(--ink)"]);
+    slot.append(legend(["past", "line", LEARNING], ["future", "line", "var(--ink)"])); // the past ends in the middle
     const hours = (prices, from) => prices.map((price, k) => [from + 2 * k, price]);
     const chart = new LineChart({
       height: 300,
@@ -46,7 +84,6 @@ const charts = {
       x: "Hour",
       format: (v) => `${signed(v, Number.isInteger(v) ? 0 : 1)}%`,
       says: (hour) => (hour ? `${Math.abs(hour)} hours ${hour < 0 ? "before" : "after"} the decision` : "the decision"),
-      names: wide.matches ? 84 : 0,
     });
     chart.update({
       series: [
@@ -60,11 +97,11 @@ const charts = {
   },
 
   league(slot) {
-    names(slot, ["keeps learning", "line", LEARNING], ["frozen", "line", FROZEN], ["best possible", "dashes"]);
+    names(slot, ["keeps learning", "line", LEARNING], ["frozen", "line", FROZEN], ["by hand", "line", RULES], ["best possible", "dashes"]);
     const chart = new LineChart({
       height: 420,
-      label: "Reward in each generation of the market, learning and frozen champion",
-      x: "Generation",
+      label: "Reward in each market, for the policy that keeps learning, its frozen first champion and rules written by hand",
+      x: "Market",
       names: wide.matches ? 116 : 0,
       stepped: false,
     });
@@ -73,6 +110,7 @@ const charts = {
       series: [
         { name: "keeps learning", color: LEARNING, points: line(2) },
         { name: "frozen", color: FROZEN, points: line(3) },
+        { name: "by hand", color: RULES, points: line(4) },
       ],
       references: [{ name: "best possible", points: line(1) }],
     });

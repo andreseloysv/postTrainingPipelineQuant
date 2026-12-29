@@ -1,9 +1,12 @@
 import { h, minus, percent, signed } from "./dom.js";
 import { actor } from "./pages.js";
-import { era, rivals } from "./state.js";
+import { caution, era, rivals } from "./state.js";
 
 const first = (events, test) => events.findIndex(test);
 const type = (name) => (event) => event.type === name;
+const authors = ({ model, config: { rl } }) => (rl.warm_samples
+  ? `Every window gets ${rl.samples} answers. ${model} writes ${rl.samples - rl.warm_samples} of them, and the warm start it began with writes the rest, because it still tries every strategy.`
+  : `${model} answers every window ${rl.samples} times.`);
 
 /** Each stop picks a moment of the run, looks at one station and says what happens there. */
 const STOPS = [
@@ -31,7 +34,7 @@ const STOPS = [
     station: "answers",
     at: (events) => first(events, (e) => e.type === "stage" && e.on && e.stage === "rollout"),
     title: "Many answers to the same window",
-    text: ({ run }) => `${run.model} answers every window ${run.config.rl.samples} times. It may run a backtest, and it has to finish with an order. Some windows start from a compacted context that lost the rule about is_done.`,
+    text: ({ run }) => `${authors(run)} An answer may run a backtest, and it has to finish with an order. Some windows start from a compacted context that lost the rule about is_done.`,
   },
   {
     station: "answers",
@@ -48,7 +51,7 @@ const STOPS = [
   {
     station: "gate",
     at: (events) => first(events, (e) => e.type === "gate" && !e.passed),
-    title: "Most checkpoints are refused",
+    title: "A checkpoint is refused",
     text: ({ gate }) => `At step ${gate.step} the gate said no. ${sentence(gate.checks.find((c) => !c.passed))} Every look at the same exam raises the bar. And on scrambled futures the same orders must earn nothing, or the simulation would be looking ahead.`,
   },
   {
@@ -67,6 +70,22 @@ const STOPS = [
     text: ({ market, markets }) => market.oracle === null
       ? "Time moves on: the next fold learns from three more months and is judged on the three after them."
       : `What was harvested shrinks. The best possible reward falls from ${signed(markets.at(-2).oracle, 3)} to ${signed(market.oracle, 3)}, and some setups become traps that only volume gives away.`,
+  },
+  {
+    station: "gate",
+    at: (events) => {
+      const planted = first(events, (e) => e.type === "promoted" && e.traps_after);
+      const last = events.findLastIndex(type("gate"));
+      return planted >= 0 && last > planted ? last : -1;
+    },
+    title: (state) => {
+      const { traps, real } = caution(state).at(-1);
+      return traps.out > real.out + 0.25 ? "It learned to see the traps" : "Traps look like real setups";
+    },
+    text: (state) => {
+      const { step, traps, real } = caution(state).at(-1);
+      return `Only fading volume gives a trap away, and nothing tells the policy so. At step ${step} it stays out of ${percent(traps.out)} of the traps, and of ${percent(real.out)} of the real setups.`;
+    },
   },
   {
     station: "league",

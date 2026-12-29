@@ -87,12 +87,47 @@
               is never finished costs 1.
             </p>
           </header>
-          <div class="runs" data-count="{{runs.count}}">{{runs}}</div>
-          <p class="remark">
-            Both runs earn the same in the first market, with different policies. Seed 12 stopped trying momentum at step
-            {{lost.step}}, before it could tell trends apart, and has traded them with breakouts since.
-            <a href="notes/#two-things-this-credit-cannot-see">Why, and what would prevent it</a>
-          </p>
+          {{result}}
+        </div>
+      </section>
+
+      <section class="traps" aria-labelledby="traps-title">
+        <div class="wrap">
+          <figure class="chart-slot" data-chart="traps"></figure>
+          <div class="traps-text">
+            <h2 id="traps-title">It learned to see the traps</h2>
+            <p class="lead">
+              Every promotion plants setups that look right and turn against the trade. Only fading volume gives them away, and
+              nothing tells the model so.
+            </p>
+            <p class="quiet">
+              At step {{traps.blind}} it walked into every trap. At step {{traps.step}} it stays out of {{traps.out}} of them, and of
+              only {{traps.real}} of the real setups. <a href="notes/#it-learned-to-see-the-traps">All runs compared</a>
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section class="league" aria-labelledby="league-title">
+        <div class="wrap">
+          <div class="league-text">
+            <h2 id="league-title">Standing still loses</h2>
+            <p class="lead">
+              The first champion was kept as it was and traded again in every new market. So were ten lines of rules that a person
+              can write after reading the instructions.
+            </p>
+            {{league}}
+            <p class="quiet">
+              A person who has understood the traps can add a line about volume, bet half, and keep up with the model:
+              {{hand.updated}} against {{model.last}} in the last market.
+              <a href="notes/#the-first-market-is-easy-the-next-ones-are-not">Both versions of the rules</a>
+            </p>
+            <p class="quiet">
+              <a href="replay/?run=fast.json.gz&amp;speed=8#league">The fast policy</a> goes through the same loop in ten seconds.
+              It was promoted {{fast.promoted}}, and its frozen champion fell from {{fast.first}} to {{fast.last}}.
+            </p>
+          </div>
+          <div class="chart-slot" data-chart="league"></div>
         </div>
       </section>
 
@@ -114,8 +149,8 @@
           <header class="split">
             <h2 id="window-title">One window, start to finish</h2>
             <p class="lead">
-              Window {{example.window}} of step {{example.step}}. The model answers it six times, then every order is traded on the
-              hidden future.
+              Window {{example.window}} of step {{example.step}}. The model answers it five times and the warm start once, then every
+              order is traded on the hidden future.
             </p>
           </header>
           <div class="trace">
@@ -132,8 +167,8 @@
               <h3>What the future says</h3>
               {{example.answers}}
               <p class="quiet">
-                This context had lost the rule that an order only counts with <code>is_done</code>. {{example.again}} of the six answers
-                left their order unfinished at first and needed a second turn.
+                This context had lost the rule that an order only counts with <code>is_done</code>. {{example.again}} of the six
+                answers needed a second turn to finish the order.
               </p>
             </div>
             <div class="wrote">
@@ -148,6 +183,29 @@
         </div>
       </section>
 
+      <section class="fix" aria-labelledby="fix-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="fix-title">What nobody tries cannot be learned</h2>
+            <p class="lead">
+              In an earlier run no answer tried momentum after step {{lost.step}}, so no reward could bring it back. Now the warm
+              start, which still tries everything, writes one of the six answers.
+            </p>
+          </header>
+          <article class="run">
+            <h3>Share of the model’s own answers that trade momentum</h3>
+            <div class="chart-slot" data-chart="tried"></div>
+            {{fix}}
+            <p class="quiet">
+              Each version ran once with this seed, so luck may have its part.
+              <a href="notes/#so-the-warm-start-writes-one-of-the-six-answers">What the change does, and what it does not</a>.
+              The replay still has the older runs, <a href="replay/?run={{older}}&amp;speed=64">seed 12</a> and
+              <a href="replay/?run=qwen3-seed-11.json.gz&amp;speed=64">seed 11</a>.
+            </p>
+          </article>
+        </div>
+      </section>
+
       <section class="rule" aria-labelledby="rule-title">
         <div class="wrap">
           <div class="rule-text">
@@ -157,6 +215,10 @@
               follow it from memory.
             </p>
             {{finishing}}
+            <p class="quiet">
+              The desk reminds the model when an order is not finished. Even the first order alone, before any reminder, is complete
+              in 95% or more of the exam windows without the rule. <a href="notes/#what-the-model-reads">How this was measured</a>
+            </p>
           </div>
           <div class="rule-proof">
             <figure>
@@ -178,10 +240,6 @@
             <p class="lead">Look often enough and some checkpoint gets lucky. So every look raises the bar, across runs.</p>
           </header>
           {{gate}}
-          <p class="quiet">
-            Values from the run with seed {{gate.seed}}. It measured the drift on its last training answers. Today’s gate takes the
-            exam’s own answers and decides the same.
-          </p>
           <h3>What goes wrong without this care</h3>
           <div class="scroll">
             <table class="mistakes">
@@ -211,24 +269,6 @@
               </tbody>
             </table>
           </div>
-        </div>
-      </section>
-
-      <section class="league" aria-labelledby="league-title">
-        <div class="wrap">
-          <div class="league-text">
-            <h2 id="league-title">Standing still loses</h2>
-            <p class="lead">
-              A small, fast policy was promoted three times. Its first champion was kept as it was and traded again in every new
-              market.
-            </p>
-            {{league}}
-            <p class="quiet">
-              The language model shows the same after two promotions. Its first champion earns {{model.frozen}} in the last market, the
-              policy that kept learning {{model.learning}}.
-            </p>
-          </div>
-          <div class="chart-slot" data-chart="league"></div>
         </div>
       </section>
 
@@ -326,7 +366,7 @@ uv run reflexive</code></pre>
               <dl class="facts">
                 <div><dt>Model</dt><dd>Qwen3 0.6B, 4-bit, LoRA</dd></div>
                 <div><dt>Needs</dt><dd>Apple Silicon, about 4 GB of memory</dd></div>
-                <div><dt>Takes</dt><dd>10 seconds for the fast policy, 2½ hours for the language model</dd></div>
+                <div><dt>Takes</dt><dd>10 seconds for the fast policy, 3 to 4 hours for the language model</dd></div>
                 <div><dt>State</dt><dd>every result on this page comes from it</dd></div>
               </dl>
             </article>
@@ -350,7 +390,8 @@ uv run reflexive run gpu</code></pre>
           <h2 id="limits-title">What this does not show</h2>
           <dl class="facts wide">
             <div><dt>A profit</dt><dd>The arena is synthetic, and how fast it adapts is a setting. Skill there shows that the pipeline works.</dd></div>
-            <div><dt>A full repertoire</dt><dd>A strategy that no answer tries any more cannot come back. It happened in one of the two runs.</dd></div>
+            <div><dt>A full repertoire</dt><dd>The model keeps trying momentum in training, but its exams trade trends with breakouts, which earn a little less there.</dd></div>
+            <div><dt>A second seed</dt><dd>The newest version of the training ran once. How much of its result is luck, only more runs can tell.</dd></div>
             <div><dt>A trading day</dt><dd>Each task is one order for the next 24 hours, without an order book or a portfolio.</dd></div>
             <div><dt>A large run</dt><dd>Sampling and training take turns, and a run that was stopped cannot be resumed.</dd></div>
           </dl>

@@ -1,6 +1,6 @@
 import { BarChart, DotPlot, LineChart, legend, matrix, spark } from "./charts.js";
 import { h, mean, minus, orderText, part, percent, plain, signed, svg, table, whole } from "./dom.js";
-import { captured, era, rivals } from "./state.js";
+import { captured, caution, era, rivals } from "./state.js";
 
 export const STATIONS = [
   ["overview", "Overview"],
@@ -280,7 +280,7 @@ const views = {
           picked: i,
           rows: tasks.map((task, k) => ({
             name: windowName(task, k, revealed),
-            mean: revealed ? mean(episodes[k].samples.map((s) => s.reward)) : null,
+            mean: revealed ? mean(episodes[k].samples.filter((s) => !s.guest).map((s) => s.reward)) : null,
             dots: revealed ? dots(episodes[k].samples) : [],
           })),
         });
@@ -368,6 +368,12 @@ const views = {
     const checks = part();
     const first = quiet("Until the first promotion the champion is the policy that training started from. It is easy to beat, so the fixed rule is the bar that counts.");
     const history = part({ class: "scroll" });
+    const careful = new LineChart({ height: 260, label: "Share of the traps and of the real setups in which the policy stays out", onPick: ctx.toStep, names: 148, format: percent });
+    const kinds = part();
+    const traps = [
+      section("main", "Does it see the traps?", careful.node),
+      section("side", "Where it stays out", kinds.node, quiet("A trap looks like a real setup and turns against the trade. Only fading volume gives it away, and nothing tells the policy so.")),
+    ];
     return {
       title: "Promotion gate",
       lead: "A checkpoint becomes champion only if it passes all six checks. Every look at the same exam raises the bar, across runs, so trying often does not help.",
@@ -375,6 +381,7 @@ const views = {
       body: [
         section("main", "Exams against what the market allows", curve.nodes),
         h("section", { class: "side" }, heading, checks.node, first),
+        ...traps,
         section(null, "All exams of this run", history.node),
       ],
       update(state) {
@@ -384,6 +391,25 @@ const views = {
         checks.show([gate], () => h("ul", { class: "checks" }, gate.checks.map(({ name, says, passed }) =>
           h("li", null, verdict(passed), h("div", null, capital(name), h("span", null, minus(says)))))));
         first.hidden = gates.slice(0, -1).some((g) => g.passed);
+        const met = caution(state);
+        traps.forEach((node) => (node.hidden = !met.length));
+        if (met.length) {
+          const line = (kind) => met.map((row) => [row.step, row[kind].out]);
+          careful.update({
+            series: [
+              { name: "out of the traps", color: LEARNING, points: line("traps") },
+              { name: "out of the real setups", color: FROZEN, points: line("real") },
+            ],
+            range: [0, Math.max(state.step, met.at(-1).step)],
+            cover: [0, 1],
+          });
+          const last = met.at(-1);
+          kinds.show([last.step, met.length], () => table([`Step ${last.step}`, "Windows", "Stays out"], [
+            ["Traps", last.traps.windows, percent(last.traps.out)],
+            ["Real setups", last.real.windows, percent(last.real.out)],
+            ["Neither", last.noise.windows, percent(last.noise.out)],
+          ]));
+        }
         const exams = evals.filter((e) => e.label === "checkpoint");
         history.show([gates.length], () => table(
           ["Step", "Reward", "Looks", ...gate.checks.map((c) => c.name), "Result"],
@@ -470,7 +496,11 @@ function dots(samples) {
       first,
       count: all.length,
       kind: !all[0].order ? "failed" : credit > 0 ? "more" : "less",
-      says: [name, `reward ${signed(value)}`, `credit ${signed(credit)}`, all.length > 1 && `${all.length} of ${samples.length} answers`],
+      says: [
+        name, `reward ${signed(value)}`, `credit ${signed(credit)}`,
+        all.length > 1 && `${all.length} of ${samples.length} answers`,
+        all.some((s) => s.guest) && (all.length > 1 ? "one of them by the warm start" : "by the warm start"),
+      ],
     };
   });
 }
@@ -479,12 +509,14 @@ function judged({ episodes, run }, i, j, ctx) {
   const group = episodes[i];
   const sample = group.samples[j];
   const answers = run.config.rl.samples;
+  const share = sample.share ?? (sample.advantage + 1) / answers; // older recordings lack it
   return [
     table(["Answer", "Reward", "Drift charge", "Credit"], group.samples.map((s, k) => ({
       pick: () => ctx.pick({ task: i, sample: k }),
       selected: k === j,
-      cells: [orderText(s.order), signed(s.reward), signed(-s.penalty), signed(s.advantage)],
+      cells: [[orderText(s.order), s.guest && h("small", null, "by the warm start")], signed(s.reward), signed(-s.penalty), signed(s.advantage)],
     }))),
+    sample.guest && quiet("The policy did not write this answer. The warm start did, which still tries every strategy. So none can be lost for good, and a habit that the policy's own answers share gets a price."),
     h("h4", null, "How this reward is made"),
     table(null, [
       ...(sample.order
@@ -493,7 +525,7 @@ function judged({ episodes, run }, i, j, ctx) {
       ["Reward", signed(sample.reward, 3)],
       ["Charge for drifting from the warm start", signed(-sample.penalty, 3)],
       run.config.rl.advantage === "softmax"
-        ? ["Its share of the window's weight", `${percent((sample.advantage + 1) / answers)}, even is ${percent(1 / answers)}`]
+        ? ["Its share of the window's weight", `${percent(share)}, ${sample.advantage < 0 ? "down" : "up"} from ${percent(share - sample.advantage / answers)}`]
         : ["Average of the window", signed(-group.mean, 3)],
       ["Credit that trains the model", signed(sample.advantage, 3)],
     ]),
