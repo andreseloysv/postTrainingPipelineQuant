@@ -263,23 +263,23 @@ So in this mode nothing is written in training:
   model's probability of each order.
 - The update follows from the whole table of rewards and not from an estimate out of six answers. These are
   [expected policy gradients](https://arxiv.org/abs/1706.05374), for a language model.
-- Half of the signal asks what earns most on average, KL(p ‖ p\*). The other half asks what would have been right in this
-  window, KL(p\* ‖ p), with three times the charge. The first alone drops a strategy that loses on average, as described
-  above. The second alone follows every accident of the future.
+- Half of the signal asks what earns most on average, KL(p ‖ p\*). The other half asks what would have been right in
+  this window, KL(p\* ‖ p), with three times the charge. The first alone drops a strategy that loses on average, as
+  described above. The second alone follows every accident of the future.
 - Finishing an order is one more choice. Without `is_done` the reward is −1, and the model has to find that out. The
   words between the decisions only have to keep the format.
 - Exams stay as they are. There the model writes its answer word by word, and the harness takes or refuses it.
 
 Nothing goes in that a sampled answer could not have brought: these are the rewards of training windows, and exams use
-others. Two things get lost. The list holds orders only, so the model cannot learn when a backtest pays. And the verifier
-must be able to play a window again. Results that exist once, such as real fills that move the market, cannot be used
-this way.
+others. Two things get lost. The list holds orders only, so the model cannot learn when a backtest pays. And the
+verifier must be able to play a window again. Results that exist once, such as real fills that move the market, cannot
+be used this way.
 
 **A harder market pays less, so the charge has to shrink with it.** In the first market the best order of a window earns
-0.40 on average, in the last ones less than half of that. With a fixed charge being undecided gets cheaper and cheaper in
-comparison, and an undecided policy earns most by staying out. The first version did exactly that: it stayed out of the
-traps, and of a third of the real setups, too. Now both charges are a share of what the best order of a window earns in
-the training windows of the current market.
+0.40 on average, in the last ones less than half of that. With a fixed charge being undecided gets cheaper and cheaper
+in comparison, and an undecided policy earns most by staying out. The first version did exactly that: it stayed out of
+the traps, and of a third of the real setups, too. Now both charges are a share of what the best order of a window earns
+in the training windows of the current market.
 
 | Fast policy, 360 steps, seeds 1 to 8   | Promotions | Of the best possible | Out of the traps | Trades real setups |
 | -------------------------------------- | ---------- | -------------------- | ---------------- | ------------------ |
@@ -289,6 +289,55 @@ the training windows of the current market.
 
 *(measure: ways)* The third column is the reward as a share of what the market of the exam allows, on average over all
 nine exams. Each row beats the one above it on all eight seeds. The last two columns belong to the last exam.
+
+**The language model, with the same two seeds.** The warm starts, the first market and its exams are those of the two
+runs above. Only the way of learning is new:
+
+| 360 steps                              | Seed 12, six answers | Seed 12, every order | Seed 11, six answers | Seed 11, every order |
+| -------------------------------------- | -------------------- | -------------------- | -------------------- | -------------------- |
+| one step, median                       | 34 s                 | 3 s                  | 26 s                 | 4 s                  |
+| the whole run with its exams           | 243 min              | 41 min               | 198 min              | 53 min               |
+| first promotion, at step               | 80                   | 40                   | 120                  | 40                   |
+| training until then                    | 42 min               | 3 min                | 47 min               | 3 min                |
+| last promotion, at step                | 280                  | 120                  | 360                  | 80                   |
+| training until then                    | 134 min              | 8 min                | 145 min              | 5 min                |
+| promotions                             | 5                    | 2                    | 3                    | 2                    |
+| exams below zero, of nine              | 1                    | 0                    | 3                    | 0                    |
+| of the best possible, average exam     | 30%                  | 50%                  | 15%                  | 56%                  |
+| of the best possible, last three exams | 36%                  | 51%                  | 20%                  | 57%                  |
+| stays out of the traps, last exam      | 97%                  | 100%                 | 90%                  | 86%                  |
+| trades the real setups, last exam      | 89%                  | 70%                  | 98%                  | 75%                  |
+
+The shares of the best possible flatter the new runs. A market gets harder only when a policy is promoted, and two
+promotions leave an easier market than five. So the last champions of both ways traded the same windows, those of the
+last exams of either run. (This needs the saved adapters, too.)
+
+| The last champions on the same 384 windows | Best possible | Six answers | Every order | Difference     |
+| ------------------------------------------ | ------------- | ----------- | ----------- | -------------- |
+| seed 12, last market of six answers        | +0.134        | +0.050      | +0.046      | −0.004 ± 0.007 |
+| seed 12, last market of every order        | +0.171        | +0.080      | +0.084      | +0.005 ± 0.008 |
+| seed 11, last market of six answers        | +0.197        | +0.031      | +0.092      | +0.061 ± 0.016 |
+| seed 11, last market of every order        | +0.184        | +0.073      | +0.104      | +0.031 ± 0.013 |
+
+With seed 12 both are equally good, with seed 11 the new one is better. It gets there after 5 to 8 minutes of training
+instead of 134 to 145.
+
+**Then nothing moves any more.** After the second promotion every checkpoint is refused for the same reason: it does not
+beat the champion by more than luck explains. There is little left to gain. A table that knows the best order for each
+of the 625 combinations of words, learned from 48,000 graded windows, earns +0.102 with seed 12 and +0.117 with seed 11
+in the last exam. The model earns +0.085 and +0.103 *(measure: reader)*. An exam of 384 windows cannot tell such a
+distance from luck. More training does not help from there on, only more facts in the snapshot or longer exams.
+
+**It is careful.** At the end it stays out of 86 to 100% of the traps, but also out of a quarter to a third of the real
+setups. The two runs above stayed out of 2 and 11% of them. In the reward both nearly cancel out: with seed 12 the last
+checkpoint earns as much as the champion, which had learned less about traps and trades more.
+
+What these runs do not show:
+
+- That the method is untouched by these two seeds. Its settings were chosen with the fast policy on seeds 1 to 8. But an
+  earlier version had been tried on the first market of both seeds, and on a late market of seed 12.
+- That it works where an order cannot be played again, or for answers that are longer than a decision from a list.
+- How much of it is luck. Two seeds are no statistics.
 
 ## 5. The gate
 

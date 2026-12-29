@@ -28,6 +28,7 @@ The page opens with a recorded run of the real model. *Guided tour* explains it 
 | -------- | ------------------------------------- | --------------------------- | ---------------------------------------- |
 | `fast`   | five softmax heads, no language model | synthetic                   | 10 seconds                               |
 | `laptop` | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                   | 3 to 4 hours, about 4 GB of memory       |
+| `orders` | the same, with every order graded     | synthetic                   | 40 to 55 minutes, about 4 GB of memory   |
 | `real`   | five softmax heads                    | Binance, five coins, hourly | 20 seconds, the first time a minute more |
 | `gpu`    | Qwen3.5 4B on a training service      | Binance, five coins, hourly | billed by the service                    |
 
@@ -57,7 +58,8 @@ flowchart LR
 3. **Answers.** The model may run backtests and has to finish with an order: a strategy, a lookback and a size. Some
    contexts are compacted and have lost the rule that an order needs `is_done`.
 4. **Training.** Every order is traded on the hidden future, after fees, slippage and a charge for risk. Answers to the
-   same window are compared with each other, so a lucky market teaches nothing.
+   same window are compared with each other, so a lucky market teaches nothing. In the run `orders` the model writes
+   nothing in training: all 49 orders of a list are traded, and it learns from the whole table at once.
 5. **Gate.** A checkpoint is promoted only if it beats the champion and the best fixed rule, has a deflated Sharpe ratio
    above 95%, cannot see the future, finishes its orders and still speaks the same language. Every look at the same
    exam raises the bar.
@@ -102,6 +104,23 @@ That run had two promotions, this one has five, and the new last champion beats 
 With seed 11 momentum had never died out, and there the change brought no clear gain.
 [What the change does, and what it does not](docs/design.md#4-learning).
 
+**Every order graded, the same two seeds.** The model decides between 49 orders, and the market of a window can be
+played again with each of them. So the run `orders` writes no answers in training and learns from all 49 rewards at
+once. Both seeds pass their first exam after 3 minutes of training, instead of 42 and 47. The last champions of both
+ways then traded the same windows:
+
+| Last champions | Old way, trained for | New way, trained for | New minus old, old run's market | New minus old, new run's market |
+| -------------- | -------------------- | -------------------- | ------------------------------- | ------------------------------- |
+| seed 12        | 134 min              | 8 min                | −0.004 ± 0.007                  | +0.005 ± 0.008                  |
+| seed 11        | 145 min              | 5 min                | +0.061 ± 0.016                  | +0.031 ± 0.013                  |
+
+With seed 12 the new champion is as good as the old one, with seed 11 it is better.
+
+After two promotions it stops getting better. By then it earns 83% and 88% of what a table earns that knows the best
+order for every combination of words in the snapshot, and the gate cannot tell the rest from luck. It is also more
+careful: it leaves out a quarter to a third of the real setups.
+[How it works and what it cannot do](docs/design.md#4-learning).
+
 The page has the older runs as well. Before the change, seed 11 was promoted at step 60 with +0.189, fell to −0.076 in
 the new market and was back at +0.100 after 240 steps. The fast policy goes through the same loop in ten seconds. It is
 promoted three times, and its frozen first champion falls from +0.155 to −0.057.
@@ -140,6 +159,8 @@ the path. Another service or a cluster of your own needs one more class with the
 - The training ran with two seeds. Both learned to see the traps, on different paths. Two runs are no statistics.
 - What the model does in a trend depends on the seed. With seed 12 its exams use breakouts, which earn a little less
   there than momentum. With seed 11 it found momentum.
+- With every order graded the model learns only orders from a list, and the market of a window has to be known, so that
+  it can be played again. Backtests and real fills need the answers it writes itself.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects

@@ -1,4 +1,5 @@
-"""The measurements behind docs/design.md. No GPU, at most about a minute each. Only `ways` needs five.
+"""The measurements behind docs/design.md. No GPU, at most about a minute each. Only `reader` needs two minutes
+and `ways` five.
 
 uv run python benchmarks/measure.py words     how few words a decision needs
 uv run python benchmarks/measure.py baseline  how much of a reward is luck
@@ -11,6 +12,7 @@ uv run python benchmarks/measure.py guests    whether a strategy that died out c
 uv run python benchmarks/measure.py signal    how clearly the answers of the language model say what is better
 uv run python benchmarks/measure.py drift     what the charge for drifting does
 uv run python benchmarks/measure.py ways      what it brings to grade every order instead of a few answers
+uv run python benchmarks/measure.py reader    how much of what its words allow the language model earns
 uv run python benchmarks/measure.py regrade   whether the current gate would decide the recorded exams differently
 uv run python benchmarks/measure.py byhand    how long a rule written by hand keeps up with the language model
 uv run python benchmarks/measure.py traps     whether the language model learned to see the traps
@@ -42,7 +44,7 @@ from reflexive.evals.gate import decide
 from reflexive.evals.stats import deflated_sharpe, paired_gain, per_moment, sharpe
 from reflexive.market.arena import REGIMES, MarketParams
 from reflexive.market.execution import STRATEGIES
-from reflexive.market.features import FEATURES
+from reflexive.market.features import FEATURES, WORDS
 from reflexive.market.real import RealForge
 from reflexive.pipeline import Pipeline
 from reflexive.policy.linear import LinearPolicy
@@ -390,6 +392,50 @@ def ways(seeds: int = 8) -> None:
         print(f"{way:40}{promoted:>10.1f}{share:>21.2f} ± {error:.2f}{late:>18.2f}{traps:>14.0%}{trades:>15.0%}")
 
 
+def _reader(job: tuple[str, dict, dict], windows: int = 48_000, part: int = 2_000) -> float:
+    """What a table earns in an exam that holds the best order for every combination of words. It learns from windows
+    of its own, with every order graded."""
+    _, settings, market = job
+    size, futures = settings["eval"]["tasks"], settings["eval"]["futures"]
+    config = Config(seed=settings["seed"], market=Market(futures=4), eval=Eval(tasks=size, futures=futures))
+    params = MarketParams(tuple(market["edges"]), tuple(market["traps"]), generation=market["generation"])
+    forge, phrases = ArenaForge(config, params), tuple(WORDS.values())
+    orders = [Order(s, lb, size) for s, lb, size in product(range(3), LOOKBACKS, SIZES)] + [Order(3, 24, 0.0)]
+
+    shape = [len(known) for known in phrases]
+
+    def cells(tasks: list[Task]) -> np.ndarray:
+        places = np.array([[known.index(word) for known, word in zip(phrases, task.words, strict=True)] for task in tasks])
+        return np.ravel_multi_index(tuple(places.T), shape)
+
+    total, count = np.zeros((np.prod(shape), len(orders))), np.zeros((np.prod(shape), 1))
+    for k in range(windows // part):
+        tasks = forge.train(k + 1, part)
+        cell = cells(tasks)
+        np.add.at(total, cell, order_rewards(tasks, orders, config).T)
+        np.add.at(count, cell, 1)
+    # Where few windows have the same words, the average over all of them counts, too.
+    best = ((total + 8 * total.sum(axis=0) / count.sum()) / (count + 8)).argmax(axis=1)
+    exam = forge.held_out(size)
+    return float(order_rewards(exam, orders, config)[best[cells(exam)], np.arange(size)].mean())
+
+
+def reader() -> None:
+    """The snapshot does not say everything, so nobody can earn the best possible. How close does the language model
+    come to a table that knows the best order for all 625 combinations of words? Its last exam in every market."""
+    jobs, model = [], {}
+    for name, events in _recorded("qwen*"):
+        settings = next(event["config"] for event in events if event["type"] == "started")
+        jobs += [(name, settings, event) for event in events if event["type"] == "market"]
+        model |= {(name, event["generation"]): event["score"] for event in events if event["type"] == "eval"}
+    with Pool(4) as pool:
+        tables = pool.map(_reader, jobs, chunksize=1)
+    print(f"{'':24}{'market':>8}{'best possible':>15}{'table':>9}{'model':>9}{'share of the table':>20}")
+    for (name, _, market), table in zip(jobs, tables, strict=True):
+        earns = model[name, market["generation"]]
+        print(f"{name:24}{market['generation']:>8}{market['oracle']:>+15.3f}{table:>+9.3f}{earns:>+9.3f}{earns / table:>20.0%}")
+
+
 def regrade() -> None:
     """Some recordings are older than some rules of the gate. The rewards of every exam are recorded, so the
     current gate can judge them again. The drift is the one from the recording."""
@@ -514,7 +560,8 @@ def rule() -> None:
 
 
 if __name__ == "__main__":
-    everything = (words, baseline, looks, coins, exam, leak, credit, guests, signal, drift, ways, regrade, byhand, traps, rule)
+    learning = (credit, guests, signal, drift, ways, reader)
+    everything = (words, baseline, looks, coins, exam, leak, *learning, regrade, byhand, traps, rule)
     measurements = {f.__name__: f for f in everything}
     if len(sys.argv) != 2 or sys.argv[1] not in measurements:
         sys.exit(__doc__)
