@@ -15,7 +15,7 @@ const names = (slot, ...entries) => wide.matches || slot.append(legend(...entrie
 
 const charts = {
   curve(slot) {
-    const run = data.curve;
+    const run = data.curves[slot.dataset.run ?? 0];
     names(slot, ["policy", "line", LEARNING], ["best possible, and one fixed rule below it", "dashes"]);
     const chart = new LineChart({
       height: wide.matches ? 380 : 280,
@@ -32,6 +32,7 @@ const charts = {
       ],
       flags: run.promoted.map(([x, generation]) => ({ x, name: `promoted, market ${generation}` })),
       range: [0, run.steps],
+      cover: data.curves.flatMap(({ policy, best }) => [...policy, ...best].map(([, reward]) => reward)),
     });
     return chart;
   },
@@ -43,7 +44,7 @@ const charts = {
       label: "Share of the traps and of the real setups in which the model stays out, at every exam",
       names: wide.matches ? 156 : 0,
       format: percent,
-      onPick: (step) => (location.href = `replay/?run=${data.curve.file}&step=${step}#gate`),
+      onPick: (step) => (location.href = `replay/?run=${data.curves[0].file}&step=${step}#gate`),
     });
     const line = (k) => data.traps.map((row) => [row[0], row[k]]);
     chart.update({
@@ -69,7 +70,7 @@ const charts = {
         { name: "now", color: LEARNING, points: data.tried.now },
         { name: "before", color: FROZEN, points: data.tried.before },
       ],
-      range: [0, data.curve.steps],
+      range: [0, data.curves[0].steps],
     });
     return chart;
   },

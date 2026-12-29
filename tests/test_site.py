@@ -42,6 +42,14 @@ def test_the_page_says_what_the_recording_says(script, shown, built):
     assert "{{" not in page and "{{" not in (built / "notes/index.html").read_text()
 
 
+def test_the_page_compares_both_seeds(script, shown, built):
+    cells = set(re.findall(r'<td class="number">([^<]+)</td>', (built / "index.html").read_text()))
+    for run in (shown, script.Run.all()[script.AGAIN]):
+        *_, learning, frozen = script.league(run)[-1]
+        _, traps, real = script.traps(run)[-1]
+        assert {script.signed(learning), script.signed(frozen), script.percent(traps), script.percent(real)} <= cells
+
+
 def test_the_page_takes_its_other_numbers_from_the_notes():
     notes = (ROOT / "docs/design.md").read_text()
     shares = set(re.findall(r"[\d.]+%", (ROOT / "site/index.html").read_text()))

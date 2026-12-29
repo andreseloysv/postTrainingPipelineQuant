@@ -267,6 +267,9 @@ td {
 .run > :is(.chart-slot, .scroll) {
   margin-top: var(--space-lg);
 }
+.run + .run {
+  margin-top: var(--space-2xl);
+}
 .stations {
   font-size: var(--body);
 }

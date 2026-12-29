@@ -88,6 +88,7 @@
             </p>
           </header>
           {{result}}
+          {{again}}
         </div>
       </section>
 
@@ -102,7 +103,8 @@
             </p>
             <p class="quiet">
               At step {{traps.blind}} it walked into every trap. At step {{traps.step}} it stays out of {{traps.out}} of them, and of
-              only {{traps.real}} of the real setups. <a href="notes/#it-learned-to-see-the-traps">All runs compared</a>
+              only {{traps.real}} of the real setups. With seed {{again.seed}} it ends at {{again.out}} and {{again.real}}.
+              <a href="notes/#it-learned-to-see-the-traps">All runs compared</a>
             </p>
           </div>
         </div>
@@ -197,7 +199,7 @@
             <div class="chart-slot" data-chart="tried"></div>
             {{fix}}
             <p class="quiet">
-              Each version ran once with this seed, so luck may have its part.
+              With seed {{again.seed}} momentum had survived without this, so there was less to repair.
               <a href="notes/#so-the-warm-start-writes-one-of-the-six-answers">What the change does, and what it does not</a>.
               The replay still has the older runs, <a href="replay/?run={{older}}&amp;speed=64">seed 12</a> and
               <a href="replay/?run=qwen3-seed-11.json.gz&amp;speed=64">seed 11</a>.
@@ -390,8 +392,8 @@ uv run reflexive run gpu</code></pre>
           <h2 id="limits-title">What this does not show</h2>
           <dl class="facts wide">
             <div><dt>A profit</dt><dd>The arena is synthetic, and how fast it adapts is a setting. Skill there shows that the pipeline works.</dd></div>
-            <div><dt>A full repertoire</dt><dd>The model keeps trying momentum in training, but its exams trade trends with breakouts, which earn a little less there.</dd></div>
-            <div><dt>A second seed</dt><dd>The newest version of the training ran once. How much of its result is luck, only more runs can tell.</dd></div>
+            <div><dt>A full repertoire</dt><dd>With seed 12 the exams trade trends with breakouts, which earn a little less there than momentum. With seed 11 the model found momentum.</dd></div>
+            <div><dt>Many seeds</dt><dd>The training ran with two. Both learned to see the traps, on different paths. Two runs are no statistics.</dd></div>
             <div><dt>A trading day</dt><dd>Each task is one order for the next 24 hours, without an order book or a portfolio.</dd></div>
             <div><dt>A large run</dt><dd>Sampling and training take turns, and a run that was stopped cannot be resumed.</dd></div>
           </dl>

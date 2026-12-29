@@ -28,7 +28,7 @@ trade what the words of the snapshot point at, with a quarter of the size where 
 these ten lines earn more than the trained language model. Then the market answers, and they keep walking into its traps
 *(measure: byhand)*:
 
-| Newest run, reward in market                 | 0      | 1      | 2      | 3      | 4      | 5      |
+| Run with seed 12, reward in market           | 0      | 1      | 2      | 3      | 4      | 5      |
 | -------------------------------------------- | ------ | ------ | ------ | ------ | ------ | ------ |
 | ten lines written by hand, never updated     | +0.185 | +0.066 | −0.051 | −0.085 | −0.123 | −0.177 |
 | the same, out at low volume, half the size   | +0.109 | +0.136 | +0.072 | +0.093 | +0.084 | +0.047 |
@@ -36,8 +36,12 @@ these ten lines earn more than the trained language model. Then the market answe
 | best possible                                | +0.362 | +0.273 | +0.184 | +0.200 | +0.179 | +0.134 |
 
 The second row is what a person can add who has understood the traps. It is the best of four versions, chosen on these
-same windows, and it keeps up with the model. So the point of the model is not that nobody else could do this. It found
+same windows, and it keeps up with the model. With seed 11 it is ahead at first, +0.117 against +0.057 in market 1, and
+level in market 2, +0.099 against +0.096. So the point of the model is not that nobody else could do this. It found
 [that line about volume](#4-learning) without being told that there is one to find.
+
+Four runs of the language model are recorded: seeds 12 and 11, each before and after
+[one change to the training](#4-learning). Where nothing else is said, these notes mean the runs after the change.
 
 ## 2. What the model reads
 
@@ -58,10 +62,10 @@ A trained one has it in its weights. The exam measures both cases.
 
 The desk answers an order without `is_done` with "order staged, not finished", so a second turn can still save it.
 That makes the share of finished orders an easy test. The harder one is the first order alone, before anything can
-remind the model. I let the eight saved champions take their exams again: with the rule in context, every first order
-was complete. Without it, seven of them still reached 100% and the newest one 95 to 98%. (Their adapters are not in
-the repository.) In the sampled answers of the training it is 74 to 98% after step 40, and the two cases take turns
-in being ahead *(measure: rule)*.
+remind the model. I let the eleven saved champions take their exams again: with the rule in context, every first order
+was complete. Without it, ten of them still reached 100% and the last one of seed 12 reached 95 to 98%. (Their adapters
+are not in the repository.) In the sampled answers of the training it is 71 to 98% after step 40, and the two cases take
+turns in being ahead *(measure: rule)*.
 
 ## 3. Reward
 
@@ -79,8 +83,8 @@ in being ahead *(measure: rule)*.
 **Compared with the group, not with zero.** Every window is answered several times, and only the distance to the
 group's average trains the model (GRPO). What the window did to everybody cancels. With random decisions that is 5% of
 the reward's variance in the arena and 22% on real prices *(measure: baseline)*. It grows as the policy makes up its
-mind: in the two older recordings from 13 or 14% in the first quarter to between 20 and 50% after that. In the newest
-one it stays between 13 and 18%, because that policy keeps trying everything. The distance is not divided by the
+mind: in the two older recordings from 13 or 14% in the first quarter to between 20 and 50% after that. In the two newer
+ones it stays between 13 and 18%, because those policies keep trying everything. The distance is not divided by the
 group's spread: a window where the choice hardly matters should teach little.
 
 **A warm start without knowledge.** The untrained model finishes 1% of its orders, because it writes the call in
@@ -102,10 +106,10 @@ Fast policy, means over three seeds, reward in the last market generation *(meas
 also mean a harder market, so compare within a row, not between rows. In every row the champion that stopped
 learning has lost its whole edge. The fast policy learns with any charge.
 
-The language model needs it for two reasons. One is the credit described next. The other is its language. In the run
-with seed 11 some answers go astray in one step out of seven, up to 12 of the 72: they repeat a word, or invent parts
-of a call. Such an answer can be 100 nats away from the warm start and pays 10 for it, about twenty times what a good
-order earns. Step 125 of the recording with seed 11 shows a case under *Answers*.
+The language model needs it for two reasons. One is the credit described next. The other is its language. In the older
+run with seed 11 some answers go astray in one step out of seven, up to 12 of the 72: they repeat a word, or invent
+parts of a call. Such an answer can be 100 nats away from the warm start and pays 10 for it, about twenty times what a
+good order earns. Step 125 of that recording shows a case under *Answers*.
 
 **A strategy has to survive until it can be used.** A language model cannot tell windows apart at first, so every
 strategy is judged by its average over all of them. Reversion is right in a range and a disaster in a squeeze.
@@ -168,15 +172,39 @@ the old one in 30. Then the two last champions traded in each other's last marke
 +0.083 against +0.045 where the market had adapted to the old one, and +0.050 against −0.020 where it had adapted to
 the new one. That comparison needs the saved adapters, which are not in the repository.
 
-What this does not show:
+**A second seed takes another path to the same place.** This is the new training once more with seed 11, so with other
+windows, another warm start and other random numbers:
 
-- That it learns faster. Each version ran once with this seed, and with seed 11 the older version was promoted at step
-  60 already.
-- That it uses momentum. Its exams still trade trends with breakouts, as before. Momentum is an option again, not the
-  first choice.
+| After the change, 360 steps                          | Seed 12   | Seed 11   |
+| ---------------------------------------------------- | --------- | --------- |
+| promotions                                           | 5         | 3         |
+| first promotion, at step                             | 80        | 120       |
+| momentum in the model's own answers, from step 61 on | 15 to 23% | 14 to 27% |
+| momentum in the trends of the last exam              | 0%        | 73%       |
+| stays out of traps, last exam                        | 97%       | 90%       |
+| stays out of real setups, last exam                  | 11%       | 2%        |
+| last market, champion that kept learning             | +0.037    | +0.031    |
+| last market, first champion, frozen                  | −0.051    | −0.109    |
+
+With seed 11 the last market opened at the last step, so its champion had not trained there yet. On the way, two exams
+fell below zero. At step 320 the averaged weights had taken up reversion in 71 windows where it does not pay, and the
+exam went from +0.068 to −0.021. The gate refused it. At step 360 the exam reached +0.096, the best of that market.
+
+**With seed 11 there was less to repair.** Momentum had never died out there. In its last exam, at step 240, the older
+run earned +0.100 on 192 windows. On the same windows the new run's last champion earns 0.027 ± 0.014 less, in a market
+that it never trained in. (That comparison needs the saved adapters, too.) So the change is an insurance against losing
+a strategy. It is no shortcut.
+
+What these runs do not show:
+
+- That it learns faster. With seed 12 the first promotion came 160 steps earlier than before the change, with seed 11
+  it came 60 steps later.
+- That it brings momentum into the exams. With seed 12 they trade trends with breakouts, before the change and after it.
+  With seed 11 the last exam of both versions prefers momentum.
 - That it is free. A step takes longer, because sampling runs twice and the model keeps using its second turn. Its
   sampled answers also earn less than those of the older run, since they keep trying everything. Exams take the most
   likely answer.
+- How much of it is luck. Two seeds agree on the traps below, but two runs are no statistics.
 
 **It learned to see the traps.** They exist since the first promotion: setups that look right and turn against the
 trade. Only fading volume gives them away. The snapshot names the volume, and nothing tells the model what it means.
@@ -184,27 +212,31 @@ These are the shares of windows in which it stays out *(measure: traps)*:
 
 | Exam                                | Traps in it | Out of the traps | Out of the real setups |
 | ----------------------------------- | ----------- | ---------------- | ---------------------- |
-| newest run, step 120                | 23          | 0%               | 0%                     |
-| newest run, step 200                | 70          | 69%              | 4%                     |
-| newest run, step 360                | 96          | 97%              | 11%                    |
+| seed 12, step 120                   | 23          | 0%               | 0%                     |
+| seed 12, step 200                   | 70          | 69%              | 4%                     |
+| seed 12, step 360                   | 96          | 97%              | 11%                    |
+| seed 11, step 200                   | 43          | 19%              | 17%                    |
+| seed 11, step 280                   | 49          | 41%              | 26%                    |
+| seed 11, step 360                   | 49          | 90%              | 2%                     |
 | seed 12 before the change, step 360 | 63          | 30%              | 29%                    |
 | seed 11 before the change, step 240 | 20          | 50%              | 2%                     |
 
-Seed 11 shows that this can be learned without the change, too. Seed 12 had lived with traps for 120 steps by its last
-exam, as long as the newest run at step 200, and still stayed out at random.
+Where both shares are alike, the model stays out at random. It takes a while until they part: about 120 steps with traps
+for seed 12 and 200 for seed 11. The older runs ended after 120 and 180 such steps, so they had less time. The one with
+seed 11 was on its way without the change, too.
 
-**The same credit makes details visible.** These are the model's answers in all three recorded runs, credited in both
+**The same credit makes details visible.** These are the model's answers in all four recorded runs, credited in both
 ways. The numbers say how many standard errors lie between the better setting and the other one *(measure: signal)*:
 
 | Better setting, and what it is compared with | Usual credit | Softmax credit |
 | -------------------------------------------- | ------------ | -------------- |
-| trend: momentum, other strategies            | 12.5         | 14.8           |
-| trend: momentum over 96 bars, over 12        | 2.5          | 11.8           |
-| range: reversion, other strategies           | 27.6         | 41.3           |
-| range: reversion over 96 bars, over 12       | 2.4          | 10.8           |
-| squeeze: breakout, other strategies          | 27.9         | 39.7           |
-| squeeze: breakout over 48 bars, over 96      | 6.5          | 17.6           |
-| noise: staying out, other strategies         | 31.4         | 44.6           |
+| trend: momentum, other strategies            | 17.5         | 20.2           |
+| trend: momentum over 96 bars, over 12        | 4.6          | 18.0           |
+| range: reversion, other strategies           | 33.4         | 50.1           |
+| range: reversion over 96 bars, over 12       | 2.9          | 13.1           |
+| squeeze: breakout, other strategies          | 34.8         | 48.0           |
+| squeeze: breakout over 48 bars, over 96      | 6.6          | 19.0           |
+| noise: staying out, other strategies         | 37.5         | 53.9           |
 
 The usual credit says little about which lookback pays. A single reversion in a squeeze costs 1.5 and moves the average
 of its whole group, and that hides differences of 0.1 between good orders. Softmax credit only asks which answer is
@@ -266,11 +298,11 @@ cases *(measure: leak)*. It would miss future prices in a prompt, because orders
 shuffled futures either. For that, a unit test changes every price after a decision and requires that all prompts up
 to it stay the same, letter by letter.
 
-**Two recordings are older than some of these rules.** The run with seed 11 took exams on 192 windows every 20 steps,
-and its comparisons were not charged for looks. In both runs before the change the drift came from the last training
-batch, not from the exam. The current gate, given the recorded rewards, decides every exam the same way *(measure:
-regrade)*. Measured on exam answers, their three champions are 2.6, 3.3 and 2.8 nats away from the warm start, far
-below the limit of 12. That needs the saved adapters, which are not in the repository.
+**Two recordings are older than some of these rules.** The older run with seed 11 took exams on 192 windows every 20
+steps, and its comparisons were not charged for looks. In both runs before the change the drift came from the last
+training batch, not from the exam. The current gate, given the recorded rewards, decides every exam the same way
+*(measure: regrade)*. Measured on exam answers, their three champions are 2.6, 3.3 and 2.8 nats away from the warm
+start, far below the limit of 12. That needs the saved adapters, which are not in the repository.
 
 ## 6. Real prices
 

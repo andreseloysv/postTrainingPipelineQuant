@@ -32,7 +32,8 @@ LINKS = {
 }
 
 SHOWN = "qwen3-seed-12-warm.json.gz"  # the run that the page tells about
-OLDER = "qwen3-seed-12.json.gz"  # the same seed, before the warm start wrote one of the answers
+AGAIN = "qwen3-seed-11-warm.json.gz"  # the same training with another seed
+OLDER = "qwen3-seed-12.json.gz"  # the first seed, before the warm start wrote one of the answers
 EXAMPLE = {"step": 48, "window": 2}  # its six answers disagree
 LOOP = (279, 281)  # around a promotion
 # img/loop.webp and img/og.jpg show the moment before these steps. Take them again when the steps change.
@@ -147,6 +148,37 @@ def result(run: Run) -> str:
       <div class="chart-slot" data-chart="curve"></div>
       {table(["Exam", "Reward", "Best possible"], rows)}
     </article>"""
+
+
+def again(first: Run, second: Run) -> dict[str, str]:
+    """The same training with another seed: its chart, and what both runs agree on or not."""
+    runs = (first, second)
+    assert len({json.dumps(run.config | {"seed": 0, "says": ""}) for run in runs}) == 1  # nothing else is different
+    ends = [league(run)[-1] for run in runs]
+    below = [exam["step"] for exam in second.exams() if exam["generation"] and exam["score"] < 0]
+    assert len(below) == 2 and not any(exam["passed"] for exam in second.of("gate") if exam["step"] in below)
+    rows = [
+        ["Promotions", *(str(len(run.of("promoted"))) for run in runs)],
+        ["First promotion at step", *(str(run.of("promoted")[0]["step"]) for run in runs)],
+        ["Stays out of traps, last exam", *(percent(traps(run)[-1][1]) for run in runs)],
+        ["Stays out of real setups", *(percent(traps(run)[-1][2]) for run in runs)],
+        ["Last market, keeps learning", *(signed(end[2]) for end in ends)],
+        ["Last market, frozen", *(signed(end[3]) for end in ends)],
+    ]
+    return {
+        "again": f"""<article class="run">
+      <h3>The same training with seed {second.config["seed"]}</h3>
+      <p class="quiet">
+        {second.steps} steps in {second.minutes} minutes. The exams at steps {listed(below)} fell below zero, and the gate refused both.
+        <a href="replay/?run={second.file}&amp;speed=64">Watch this run</a>
+      </p>
+      <div class="chart-slot" data-chart="curve" data-run="1"></div>
+      {table(["Both seeds", *(f"Seed {run.config['seed']}" for run in runs)], rows)}
+    </article>""",
+        "again.seed": str(second.config["seed"]),
+        "again.out": percent(traps(second)[-1][1]),
+        "again.real": percent(traps(second)[-1][2]),
+    }
 
 
 def traps(run: Run) -> list[list[float]]:
@@ -409,7 +441,7 @@ def build(folder: Path) -> None:
             sys.exit(f"{folder} exists and was not made by this script")
         shutil.rmtree(folder)
     runs = Run.all()
-    shown, older, fast, real = runs[SHOWN], runs[OLDER], runs["fast.json.gz"], runs["real.json.gz"]
+    shown, second, older, fast, real = (runs[file] for file in (SHOWN, AGAIN, OLDER, "fast.json.gz", "real.json.gz"))
 
     shutil.copytree(PAGE, folder / "replay")
     page = folder / "replay/index.html"
@@ -426,7 +458,7 @@ def build(folder: Path) -> None:
 
     window = next(e for e in shown.of("tasks") if e["step"] == EXAMPLE["step"])["tasks"][EXAMPLE["window"]]
     data = {
-        "curve": curve(shown),
+        "curves": [curve(shown), curve(second)],
         "traps": traps(shown),
         "league": [[*row, rules] for row, rules in zip(league(shown), BY_HAND, strict=True)],
         "tried": {"before": tried(older), "now": tried(shown)},
@@ -437,6 +469,7 @@ def build(folder: Path) -> None:
         **LINKS,
         "data": dump(data).replace("<", "\\u003c"),
         "result": result(shown),
+        **again(shown, second),
         "finishing": finishing(shown),
         "loop.steps": f"{LOOP[0]} to {LOOP[1]}",
         "loop.run": shown.name,

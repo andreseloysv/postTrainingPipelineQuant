@@ -71,8 +71,8 @@ The reasons and the measurements behind them are in [docs/design.md](docs/design
 Reward is the result per window in units of volatility, after costs and a charge for risk. Staying out earns 0, an order
 that is never finished −1.
 
-**A language model on a laptop.** Qwen3 0.6B, 360 steps in four hours. It was promoted five times, and each promotion
-made the market harder. Every number comes from 384 windows per market that it never trained on:
+**A language model on a laptop.** Qwen3 0.6B, seed 12, 360 steps in four hours. It was promoted five times, and each
+promotion made the market harder. Every number comes from 384 windows per market that it never trained on:
 
 | Market   | Best possible | The model, still learning | Its first champion, frozen | Ten lines by hand, never updated |
 | -------- | ------------- | ------------------------- | -------------------------- | -------------------------------- |
@@ -92,15 +92,19 @@ of 97% of them, and of 11% of the real setups. A person who has understood this 
 and keep up with the model. [The design notes](docs/design.md#1-a-market-with-a-known-answer-comes-first) have those
 numbers, too.
 
-**A flaw, found and fixed.** In an earlier run with the same seed, momentum died out at step 43. What no answer tries
-earns no credit, so it could never come back. Now the warm start, which still tries everything, writes one of the six
-answers. That run had two promotions, this one has five, and the new last champion beats the old one in the last markets
-of both. Each version ran once with this seed, so luck may have its part.
+**A second seed ends in the same place.** The same training with seed 11 was promoted three times. On the way two exams
+fell below zero, and the gate refused both. By step 360 it stayed out of 90% of the traps and of 2% of the real setups.
+In the last market its newest champion earns +0.031, and its frozen first one loses 0.109.
+
+**A flaw, found and fixed.** In an earlier run with seed 12, momentum died out at step 43. What no answer tries earns no
+credit, so it could never come back. Now the warm start, which still tries everything, writes one of the six answers.
+That run had two promotions, this one has five, and the new last champion beats the old one in the last markets of both.
+With seed 11 momentum had never died out, and there the change brought no clear gain.
 [What the change does, and what it does not](docs/design.md#4-learning).
 
-The page has the older runs as well. Seed 11 was promoted at step 60 with +0.189, fell to −0.076 in the new market and
-was back at +0.100 after 240 steps. The fast policy goes through the same loop in ten seconds. It is promoted three
-times, and its frozen first champion falls from +0.155 to −0.057.
+The page has the older runs as well. Before the change, seed 11 was promoted at step 60 with +0.189, fell to −0.076 in
+the new market and was back at +0.100 after 240 steps. The fast policy goes through the same loop in ten seconds. It is
+promoted three times, and its frozen first champion falls from +0.155 to −0.057.
 
 **Real prices.** The fast policy learned from hourly prices of five coins and took ten exams on the summer of 2025. The
 gate refused all ten. By the end the policy had learned to stay out.
@@ -133,9 +137,9 @@ the path. Another service or a cluster of your own needs one more class with the
 
 ## Limits and next steps
 
-- The newest version of the training ran with one seed. Another one would show how much of its result is luck.
-- The model keeps trying momentum in training, but its exams trade trends with breakouts, which earn a little less
-  there.
+- The training ran with two seeds. Both learned to see the traps, on different paths. Two runs are no statistics.
+- What the model does in a trend depends on the seed. With seed 12 its exams use breakouts, which earn a little less
+  there than momentum. With seed 11 it found momentum.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects
