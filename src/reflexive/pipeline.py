@@ -242,7 +242,8 @@ class Pipeline:
             )
 
     def _aim(self) -> Aim:
-        return Aim(self.config.rl.kl_weight, self.config.rl.cover)
+        rl = self.config.rl
+        return Aim(rl.kl_weight, rl.cover, rl.detail)
 
     def _update(self) -> dict[str, float]:
         """The rate rises over the first steps and may fall towards the end."""

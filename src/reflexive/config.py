@@ -57,8 +57,10 @@ class RL:
     # Charge per nat of KL to the warm start. The warm start is undecided on purpose, so this works as
     # an entropy bonus on the decisions. Without it the policy settles on one strategy for everything.
     kl_weight: float = 0.05
-    # Only for "orders": the same charge for the half of the signal that keeps every good order in play.
+    # Only for "orders": the same charge for the half of the signal that keeps every good order in play, and
+    # the share of both charges that applies to lookback and size, once the strategy is chosen; see rl/tree.py
     cover: float = 0.3
+    detail: float = 1.0
     clip_low: float = 0.8
     clip_high: float = 1.28  # DAPO: more room upwards keeps rare good answers alive
     epochs: int = 1
@@ -116,8 +118,8 @@ class Config:
     def __post_init__(self):
         if self.rl.learn_from not in ("answers", "orders"):
             raise ValueError(f"unknown learn_from {self.rl.learn_from!r}; use answers or orders")
-        if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover) <= 0:
-            raise ValueError("learning from every order needs kl_weight and cover above 0")
+        if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover, self.rl.detail) <= 0:
+            raise ValueError("learning from every order needs kl_weight, cover and detail above 0")
         if self.rl.learn_from == "orders" and self.backend == "tinker":
             raise ValueError("learning from every order is not written for the hosted service yet, use learn_from = answers")
         if self.rl.advantage == "softmax" and self.rl.kl_weight <= 0:

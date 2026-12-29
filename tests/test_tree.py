@@ -15,7 +15,7 @@ from reflexive.rl.rollout import judge, observe
 from reflexive.rl.tree import Aim, Choice, Lesson, Tree, choice_loss, lesson_loss, targets
 from reflexive.rl.warmup import call_text
 
-AIM = Aim(charge=0.1, cover=0.3)
+AIM = Aim(charge=0.1, cover=0.3, detail=0.5)
 
 
 @pytest.fixture(scope="module")
@@ -38,26 +38,46 @@ def small_tree(rng):
     return Tree([which, finish], [(replies[3], [True] * len(replies[3])), (replies[-1], [True, True, True, True, False, True])])
 
 
-def test_a_choice_pulls_towards_both_targets():
-    choice = Choice([[1], [2], [3]], np.array([0.4, 0.0, -0.5]), np.array([0.25, 0.5, 0.25]))
-    average, cover = targets(choice, AIM)
-    for target, charge in ((average, 0.1), (cover, 0.3)):
-        assert np.exp(target).sum() == pytest.approx(1)
-        np.testing.assert_allclose(target - target[1], [np.log(0.5) + 0.4 / charge, 0, np.log(0.5) - 0.5 / charge])
-    same = Aim(0.2, 0.2)
-    best, _ = targets(choice, same)
-    loss, pull = choice_loss(best, choice, same)
+GROUPS = np.array([0, 0, 0, 1, 1, 2])  # two strategies with their orders, and staying out
+
+
+def a_choice(rng):
+    return Choice([[i] for i in range(6)], rng.normal(0, 0.4, 6), rng.dirichlet(np.ones(6)))
+
+
+@pytest.mark.parametrize("charge", [0.1, 0.3])
+def test_with_one_charge_the_target_is_the_usual_one(charge):
+    choice = a_choice(np.random.default_rng(3))
+    best = np.exp(sum(targets(choice, GROUPS, charge, 1.0)))
+    usual = choice.prior * np.exp(choice.rewards / charge)
+    np.testing.assert_allclose(best, usual / usual.sum())
+
+
+def test_a_lower_charge_for_the_rest_shows_the_good_order_among_bad_ones():
+    rewards = np.array([0.15, -0.3, -0.3, -0.05, -0.05, 0.0])
+    choice = Choice([[i] for i in range(6)], rewards, np.array([1, 1, 1, 1.5, 1.5, 3]) / 9)
+    for detail, trades in ((1.0, False), (0.2, True)):
+        first, rest = targets(choice, GROUPS, 0.1, detail)
+        assert np.exp(first + rest).sum() == pytest.approx(1)
+        assert np.exp(rest[:3]).sum() == np.exp(rest[3:5]).sum() == pytest.approx(1)
+        assert (first[0] > first[5]) == trades
+
+
+@pytest.mark.parametrize("detail", [1.0, 0.3])
+def test_nothing_is_left_to_learn_at_the_best_policy(detail):
+    choice = a_choice(np.random.default_rng(4))
+    loss, pull = choice_loss(sum(targets(choice, GROUPS, 0.2, detail)), choice, GROUPS, Aim(0.2, 0.2, detail))
     assert loss == pytest.approx(0)
-    np.testing.assert_allclose(pull, 0, atol=1e-12, err_msg="nothing is left to learn at the best policy")
+    np.testing.assert_allclose(pull - pull.sum() * np.exp(sum(targets(choice, GROUPS, 0.2, detail))), 0, atol=1e-12)
 
 
-def test_the_gradient_of_a_choice_is_right():
+@pytest.mark.parametrize("detail", [1.0, 0.3])
+def test_the_gradient_of_a_choice_is_right(detail):
     rng = np.random.default_rng(0)
-    choice = Choice([[i] for i in range(5)], rng.normal(0, 0.4, 5), rng.dirichlet(np.ones(5)))
-    logp = np.log(rng.dirichlet(np.ones(5)))
-    _, pull = choice_loss(logp, choice, AIM)
-    for i, step in enumerate(np.eye(5) * 1e-6):
-        up, down = (choice_loss(logp + s, choice, AIM)[0] for s in (step, -step))
+    choice, logp, aim = a_choice(rng), np.log(rng.dirichlet(np.ones(6))), Aim(0.1, 0.3, detail)
+    _, pull = choice_loss(logp, choice, GROUPS, aim)
+    for i, step in enumerate(np.eye(6) * 1e-6):
+        up, down = (choice_loss(logp + s, choice, GROUPS, aim)[0] for s in (step, -step))
         assert pull[i] == pytest.approx((up - down) / 2e-6, abs=1e-6)
 
 
@@ -187,8 +207,8 @@ def test_one_pass_of_a_transformer_equals_reading_every_reply_alone(beginning):
         arrays = mlx_tree.arrays(lessons, beginning, AIM)
 
         def fast(model):
-            logp, lost = mlx_tree.read(model, MLXPolicy._logits, arrays)
-            return mlx_tree.loss(logp, lost, arrays), (logp, lost)
+            first, rest, lost = mlx_tree.read(model, MLXPolicy._logits, arrays)
+            return mlx_tree.loss(first, rest, lost, arrays), (first + rest, lost)
 
         (loss, (logp, lost)), got = nn.value_and_grad(model, fast)(model)
         assert loss.item() == pytest.approx(sum(one.loss for one in plain), rel=1e-5)

@@ -14,7 +14,7 @@ import mlx.nn as nn
 import numpy as np
 from mlx_lm.models.cache import ConcatenateKVCache
 
-from reflexive.rl.tree import Aim, Lesson, targets
+from reflexive.rl.tree import Aim, Lesson, first_decisions, targets
 
 _NEVER = -1e9
 
@@ -68,7 +68,7 @@ def arrays(batch: Sequence[Lesson], shared: int, aim: Aim) -> dict[str, mx.array
     sees[:, :, :shared] = True
     sees[:, :, shared:] = np.eye(size, dtype=bool)  # padding needs something to look at, or it divides by zero
     formats, splits = [], []  # (row, place, word) and (row, place, words, weight)
-    routes, average, cover = [], [], []
+    routes, first, rest, cover = [], [], [], []
     for row, lesson in enumerate(batch):
         tree, own = lesson.tree, len(lesson.context) - shared
         n = own + len(lesson.tokens)
@@ -82,8 +82,11 @@ def arrays(batch: Sequence[Lesson], shared: int, aim: Aim) -> dict[str, mx.array
         splits += [(row, own - 1 + split.node, split.options, split.weight) for split in tree.splits]
         for choice, paths in zip(tree.choices, tree.routes, strict=True):
             routes += [[(before + s, o) for s, o in path] for path in paths]
-            for all_, mine in zip((average, cover), targets(choice, aim), strict=True):
-                all_ += mine.tolist()
+            groups = first_decisions(paths)
+            begins, goes_on = targets(choice, groups, aim.charge, aim.detail)
+            first += begins.tolist()
+            rest += goes_on.tolist()
+            cover += sum(targets(choice, groups, aim.cover, aim.detail)).tolist()
     most, longest = max(len(s[2]) for s in splits), max(map(len, routes))
     fill = [most - len(s[2]) for s in splits]
     none = len(splits) * most  # stands for "nothing left to decide"
@@ -103,14 +106,16 @@ def arrays(batch: Sequence[Lesson], shared: int, aim: Aim) -> dict[str, mx.array
         "closed": mx.array([[0.0] * len(s[2]) + [_NEVER] * f for s, f in zip(splits, fill)]),
         "weight": mx.array([s[3] for s in splits], mx.float32),
         "routes": mx.array([[*(most * s + o for s, o in r), *[none] * (longest - len(r))] for r in routes]),
-        "average": mx.array(average, mx.float32),
+        "first": mx.array(first, mx.float32),
+        "rest": mx.array(rest, mx.float32),
         "cover": mx.array(cover, mx.float32),
+        "detail": mx.array(aim.detail, mx.float32),
     }
 
 
-def read(model: nn.Module, project, a: dict[str, mx.array]) -> tuple[mx.array, mx.array]:
-    """Log-probability of every reply, one after the other, and the nats that all lessons lose on format.
-    `project` turns hidden states into logits."""
+def read(model: nn.Module, project, a: dict[str, mx.array]) -> tuple[mx.array, mx.array, mx.array]:
+    """Log-probability of the first decision of every reply and of the rest of it, one reply after the other,
+    and the nats that all lessons lose on format. `project` turns hidden states into logits."""
     beginnings = [None] * len(model.layers)
     if a["beginning"] is not None:
         beginnings = [ConcatenateKVCache() for _ in model.layers]
@@ -124,11 +129,13 @@ def read(model: nn.Module, project, a: dict[str, mx.array]) -> tuple[mx.array, m
     allowed = mx.logsumexp(options, axis=-1)
     lost = (total[:formats] - words[:formats]).sum() + ((total[formats:] - allowed) * a["weight"]).sum()
     steps = mx.concatenate([(options - allowed[:, None]).reshape(-1), mx.zeros(1)])
-    return steps[a["routes"]].sum(axis=-1), lost
+    taken = steps[a["routes"]]
+    return taken[:, 0], taken[:, 1:].sum(axis=-1), lost
 
 
-def loss(logp: mx.array, lost: mx.array, a: dict[str, mx.array]) -> mx.array:
+def loss(first: mx.array, rest: mx.array, lost: mx.array, a: dict[str, mx.array]) -> mx.array:
     """The sum of `lesson_loss` over all lessons; `tests/test_tree.py` compares the two."""
-    average = mx.exp(logp) * (logp - a["average"])
+    logp = first + rest
+    average = mx.exp(logp) * (first - a["first"] + a["detail"] * (rest - a["rest"]))
     cover = mx.exp(a["cover"]) * (a["cover"] - logp)
     return 0.5 * (average + cover).sum() + lost
