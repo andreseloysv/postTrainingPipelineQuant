@@ -450,6 +450,12 @@ markets, and comes back to them later.
 from harder ones, and the one that learned the gap has become more careful: it trades 39 and 40% of the real setups, the
 other one 73 and 67%.
 
+**What it still misses, it mostly misses by staying out.** In the last market of its run the model that learned the gap
+trades 49 and 61% of the real setups. There it earns +0.125 and +0.083 per window, which is 87 and 92% of what the best
+order for the hidden state would earn. In the setups that it leaves out this order would earn +0.093 and +0.088. That is
+80 and 73% of all that is missing to the best possible. A part of it is out of reach, because the best order knows the
+state and the model only sees prices. How large this part is was not measured.
+
 After the first 18 real orders the learned cost is wrong by 7 and 8%, and by 6 to 11% over the rest of these runs.
 
 The same seed does not give the same run twice. An earlier attempt with seed 12 and the learned gap was cut off at step
