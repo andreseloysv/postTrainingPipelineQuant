@@ -59,7 +59,7 @@ def test_a_lower_charge_for_the_rest_shows_the_good_order_among_bad_ones():
     for detail, trades in ((1.0, False), (0.2, True)):
         first, rest = targets(choice, GROUPS, 0.1, detail)
         assert np.exp(first + rest).sum() == pytest.approx(1)
-        assert np.exp(rest[:3]).sum() == np.exp(rest[3:5]).sum() == pytest.approx(1)
+        assert [np.exp(rest[:3]).sum(), np.exp(rest[3:5]).sum()] == pytest.approx([1, 1])
         assert (first[0] > first[5]) == trades
 
 
