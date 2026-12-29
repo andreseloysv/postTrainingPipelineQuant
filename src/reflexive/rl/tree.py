@@ -34,6 +34,8 @@ class Aim:
 
 @dataclass(frozen=True)
 class Split:
+    """A place where different words may follow. Those that no route leads through belong to no choice."""
+
     node: int
     options: list[int]  # the tokens to choose from
     weight: float  # how often an undecided policy comes here
@@ -46,25 +48,29 @@ class Tree:
     choice and reply, the pairs (split, option) that set the reply apart from the others of its choice.
     """
 
-    def __init__(self, choices: Sequence[Choice], spelled: Sequence[tuple[Sequence[int], Sequence[bool]]]):
-        """`spelled` are replies whose format is trained as well, each with the tokens that count as format.
-        Spelling out all replies would make the tree several times larger and teach the same thing."""
+    def __init__(
+        self, choices: Sequence[Choice], spelled: Sequence[Sequence[int]], free: Sequence[Sequence[int]] = ()
+    ):
+        """`spelled` are replies whose format is trained as well: after each of their words only that may follow what
+        a reply of the tree goes on with. Spelling out all replies would make the tree several times larger and teach
+        the same thing. `free` are more replies, as good as the spelled ones, so where they differ any of their words
+        will do. But some rule is needed there, too. A word that nobody trains drifts along with the others."""
         self.choices = choices
-        replies = [*(reply for choice in choices for reply in choice.replies), *(reply for reply, _ in spelled)]
+        replies = [*(reply for choice in choices for reply in choice.replies), *free, *spelled]
         self.tokens, self.parent, self.depth, nodes = _grow(replies)
         rows = iter(nodes)  # per reply: the context and then the node of every token
         self.splits: list[Split] = []
         self.routes: list[list[list[tuple[int, int]]]] = []
         for choice in choices:
             self._add_choice(choice, np.array([next(rows) for _ in choice.replies]))
-        decided = {split.node for split in self.splits}
-        formats = {
-            (int(node), token)
-            for (reply, counts), path in zip(spelled, rows, strict=True)
-            for node, token, mine in zip(path, reply, counts, strict=False)
-            if mine and node not in decided
-        }
-        self.formats = sorted(formats)
+        self.formats: list[tuple[int, int]] = []
+        path = np.unique(nodes[len(replies) - len(spelled) :])
+        for node in sorted(set(self.parent[path[path > 0]].tolist()) - {split.node for split in self.splits}):
+            words = self.tokens[self.parent == node].tolist()
+            if len(words) == 1:
+                self.formats.append((node, words[0]))
+            else:
+                self.splits.append(Split(node, words, 1.0))
         self._prune()
 
     def __len__(self) -> int:

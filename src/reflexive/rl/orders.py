@@ -17,7 +17,7 @@ traded again never saw the order; what that hides is learned from real ones, see
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import product
 
@@ -71,6 +71,9 @@ def lesson(policy, task: Task, listed: OrderList, rewards: np.ndarray, rng: np.r
     Three choices: which order, and for two orders whether to finish them. An order without is_done fails, and
     the model has to find that out from the reward like everything else. Whether to finish is the same question
     for every order, so one that trades and the one that stays out are enough to ask it.
+
+    A failure costs what the order would have lost, and one on top. Counted as a flat -1 it would look like the way
+    out of an order that loses more, and the model would learn to leave orders open instead of staying out.
     """
     episode = Episode(task, 0, 1)
     context = policy.start(*episode.opening(), observe(episode))
@@ -78,17 +81,18 @@ def lesson(policy, task: Task, listed: OrderList, rewards: np.ndarray, rng: np.r
     out = Order(_FLAT, int(rng.choice(LOOKBACKS)), float(rng.choice(listed.sizes)))
     orders = [*listed.orders[:-1], out]
     asked = (int(rng.integers(len(listed) - 1)), len(listed) - 1)
-    calls = [(order, True) for order in orders] + [(orders[i], False) for i in asked]
+    # The numbers of an order that stays out mean nothing, so any of the list will do.
+    alike = [*(replace(out, lookback=n) for n in LOOKBACKS), *(replace(out, size=size) for size in listed.sizes)]
+    calls = [*((order, True) for order in (*orders, *alike)), *((orders[i], False) for i in asked)]
     said = [call_text("order", o.strategy, o.lookback, o.size, is_done) for o, is_done in calls]
-    *replies, open_, open_out = policy.encode_all([f"{facts(task.words)} {call}" for call in said], context)
+    replies = policy.encode_all([f"{facts(task.words)} {call}" for call in said], context)
+    replies, alike, unfinished = replies[: len(orders)], replies[len(orders) : -2], replies[-2:]
     finish = [
-        Choice([replies[i], unfinished], np.array([rewards[i], FAILURE]), np.array([0.5, 0.5]))
-        for i, unfinished in zip(asked, (open_, open_out), strict=True)
+        Choice([replies[i], left], np.array([rewards[i], min(rewards[i], 0.0) + FAILURE]), np.array([0.5, 0.5]))
+        for i, left in zip(asked, unfinished, strict=True)
     ]
-    # The numbers of an order that stays out are arbitrary. Training them would only add noise.
-    numbers = policy.numbers(replies[-1])
-    spelled = [(replies[asked[0]], [True] * len(replies[asked[0]])), (replies[-1], [not n for n in numbers])]
-    return Lesson(context, Tree([Choice(replies, rewards, listed.prior), *finish], spelled))
+    tree = Tree([Choice(replies, rewards, listed.prior), *finish], [replies[i] for i in asked], alike)
+    return Lesson(context, tree)
 
 
 def placed(routes: Sequence[Sequence[tuple[int, int]]], policy: np.ndarray) -> int:

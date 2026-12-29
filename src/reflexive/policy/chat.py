@@ -51,6 +51,3 @@ class Chat:
 
     def encode_all(self, texts: Sequence[str], context: list[int]) -> list[list[int]]:
         return [self.encode(text, context).tokens for text in texts]
-
-    def numbers(self, tokens: Sequence[int]) -> list[bool]:
-        return [self._tokenizer.decode([token]).strip().isdigit() for token in tokens]

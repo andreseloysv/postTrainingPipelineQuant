@@ -73,9 +73,6 @@ class Policy(Protocol):
         """Accumulate gradients as well, but from all replies to a context instead of sampled ones. Also
         returns the log-probability of every reply, per lesson and choice."""
 
-    def numbers(self, tokens: Sequence[int]) -> list[bool]:
-        """Which tokens of a reply are part of a number."""
-
     def optim_step(self, lr: float, max_grad_norm: float) -> dict[str, float]:
         """Apply the accumulated gradients."""
 

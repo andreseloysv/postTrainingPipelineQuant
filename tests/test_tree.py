@@ -10,7 +10,7 @@ from reflexive.env.tasks import ArenaForge
 from reflexive.evals.evaluate import grade
 from reflexive.market.arena import MarketParams
 from reflexive.policy.linear import LinearPolicy
-from reflexive.rl.orders import BOARD, lesson, summary
+from reflexive.rl.orders import BOARD, lesson, order_list, summary
 from reflexive.rl.rollout import judge, observe
 from reflexive.rl.tree import Aim, Choice, Lesson, Tree, choice_loss, lesson_loss, targets
 from reflexive.rl.warmup import call_text
@@ -35,7 +35,7 @@ def small_tree(rng):
     replies.append([*head, 12, 7, 20, 9])
     which = Choice(replies, rng.normal(0, 0.3, len(replies)), np.array([1 / 18] * 12 + [1 / 3]))
     finish = Choice([replies[3], [*replies[3][:-1], 5]], np.array([0.2, -1.0]), np.array([0.5, 0.5]))
-    return Tree([which, finish], [(replies[3], [True] * len(replies[3])), (replies[-1], [True, True, True, True, False, True])])
+    return Tree([which, finish], [replies[3], replies[-1]], free=[[*head, 12, 7, 21, 9], [*head, 12, 7, 22, 9]])
 
 
 def test_a_choice_pulls_towards_both_targets():
@@ -64,10 +64,12 @@ def test_the_gradient_of_a_choice_is_right():
 def test_a_tree_reads_every_shared_word_once():
     tree = small_tree(np.random.default_rng(0))
     assert tree.tokens.tolist().count(90) == tree.tokens.tolist().count(91) == 1
-    assert sorted(len(s.options) for s in tree.splits) == [2, 2, 2, 2, 2, 2, 2, 3, 3, 3]
-    first, *later = [s.weight for s in tree.splits if len(s.options) == 3]
-    assert first == pytest.approx(1)
-    assert later == pytest.approx([1 / 3, 1 / 3]), "how often an undecided policy gets there"
+    assert sorted(len(s.options) for s in tree.splits) == [2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3]
+    first, *later, free = [s for s in tree.splits if len(s.options) == 3]
+    assert first.weight == pytest.approx(1)
+    assert [s.weight for s in later] == pytest.approx([1 / 3, 1 / 3]), "how often an undecided policy gets there"
+    assert free.options == [20, 21, 22], "a word that means nothing may be any of these"
+    assert len(tree.splits) - 1 not in {s for routes in tree.routes for route in routes for s, _ in route}
     assert tree.routes[0][-1] == [(0, 2)], "one word sets it apart, the rest is given"
     assert [len(route) for route in tree.routes[1]] == [1, 1]
     sees = tree.sees()
@@ -81,7 +83,7 @@ def test_a_tree_reads_every_shared_word_once():
     assert not decided & {node for node, _ in tree.formats}
     said = [token for _, token in tree.formats]
     assert said.count(7) == 2, "only the replies that are spelled out train their format"
-    assert 20 not in said, "a word that means nothing is no format"
+    assert not {20, 21, 22} & set(said)
 
 
 def test_the_gradient_of_a_lesson_is_right():
@@ -110,6 +112,55 @@ def test_the_table_of_rewards_is_what_the_harness_would_pay(tasks, rewards):
                 episode.receive(call_text("order", order.strategy, order.lookback, order.size, is_done), None, None)
                 assert judge(episode, config).reward == pytest.approx(expected)
     assert BOARD.prior.sum() == pytest.approx(1)
+
+
+def test_leaving_an_order_unfinished_is_never_a_way_out(tasks):
+    """An order can lose more than a failure costs, most of all with the real costs of a large one."""
+    awful = np.full(len(BOARD), -2.5)
+    _, *finish = lesson(LinearPolicy(0), tasks[0], BOARD, awful, np.random.default_rng(0)).tree.choices
+    for choice in finish:
+        for target in targets(choice, AIM):
+            assert np.exp(target[0]) > 0.95, "to see an order through is right, however bad the order was"
+
+
+class Letters:
+    """Reads and writes letter by letter, as a language model writes its numbers digit by digit."""
+
+    def start(self, system, user, observation):
+        return [0]
+
+    def encode_all(self, texts, context):
+        return [[*map(ord, text), 0] for text in texts]
+
+
+@pytest.mark.parametrize("size_step", [0.25, 0.01])
+def test_no_word_of_a_reply_is_left_alone(tasks, size_step):
+    """The model learned to stay out, but wrote a size where the lookback belongs, and the desk refused its order.
+    Nothing in the lesson had said anything about these numbers, because they do not matter."""
+    listed, seen = order_list(size_step), set()
+    for seed in range(12):
+        one = lesson(Letters(), tasks[0], listed, np.zeros(len(listed)), np.random.default_rng(seed))
+        tree = one.tree
+        after = {node: {chr(token)} for node, token in tree.formats}
+        after |= {split.node: {chr(token) for token in split.options} for split in tree.splits}
+        for leaf in set(range(len(tree))) - set(tree.parent[1:]):
+            path = [leaf]
+            while path[-1] > 0:
+                path.append(int(tree.parent[path[-1]]))
+            said = "".join(chr(tree.tokens[node]) for node in path[-2::-1])
+            if '"strategy":"flat"' not in said or '"is_done"' not in said:
+                continue
+            assert set(path) <= set(after), "every word of an order that stays out is trained"
+            for node, text in zip(path[::-1], (said[:n] for n in range(len(said) + 1)), strict=True):
+                if text.endswith('"lookback":'):
+                    assert after[node] == set("1249")
+                if text.endswith('"lookback":1'):
+                    assert after[node] == {"2"}, "12 is a lookback, 1.0 is not"
+                if text.endswith('"size":0.'):
+                    assert after[node] == ({"2", "5", "7"} if size_step == 0.25 else set("0123456789"))
+                    seen.add("size")
+            seen.add("reply")
+    assert seen == {"reply", "size"}
 
 
 def test_the_fast_policy_computes_what_it_would_sample(tasks, rewards):

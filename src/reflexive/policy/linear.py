@@ -90,9 +90,6 @@ class LinearPolicy:
     def encode_all(self, texts: Sequence[str], context: LinearContext) -> list[list[int]]:
         return [self.encode(text, context).tokens for text in texts]
 
-    def numbers(self, tokens: Sequence[int]) -> list[bool]:
-        return [head in ("lookback", "size") for head, _ in zip(_HEADS, tokens, strict=False)]
-
     # sampling -------------------------------------------------------------------------------
 
     def _probs(self, weights: dict, context: LinearContext) -> list[np.ndarray]:
