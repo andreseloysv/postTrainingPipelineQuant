@@ -13,6 +13,8 @@ from reflexive.policy import guard  # noqa: E402
 from reflexive.policy.base import Datum, Loss  # noqa: E402
 from reflexive.policy.mlx_policy import MLXPolicy, _Prompts, token_loss  # noqa: E402
 from reflexive.rl.grpo import ppo_token_loss  # noqa: E402
+from reflexive.rl.orders import GRID, lesson  # noqa: E402
+from reflexive.rl.tree import Aim, lesson_loss  # noqa: E402
 
 pytestmark = pytest.mark.gpu
 
@@ -96,6 +98,33 @@ def test_sharing_the_prompt_gives_the_same_probabilities_as_reading_it_in_full(e
         table = logits - mx.logsumexp(logits, axis=-1, keepdims=True)
         full += [table[len(d.context) - 1 + i, token].item() for i, token in enumerate(d.tokens)]
     np.testing.assert_allclose(np.array(shared), full, atol=2e-3)
+
+
+def test_reading_all_orders_at_once_equals_reading_every_order_alone(exact):
+    rng, aim = np.random.default_rng(3), Aim(0.1, 0.3)
+    tasks = ArenaForge(Config(), MarketParams()).train(3, 2)
+    lessons = [lesson(exact, task, rng.normal(0, 0.2, len(GRID)), rng) for task in tasks]
+
+    def alone(one):
+        """Logits after every word, from replies that are read one by one."""
+        tree, rows = one.tree, {}
+        for leaf in set(range(len(tree))) - set(tree.parent[1:]):
+            path = [leaf]
+            while path[-1] > 0:
+                path.append(int(tree.parent[path[-1]]))
+            words = [int(tree.tokens[node]) for node in path[-2::-1]]
+            logits = exact._model(mx.array([[*one.context, *words]]))[0, len(one.context) - 1 :].astype(mx.float32)
+            rows |= dict(zip(path[::-1], np.array(logits), strict=True))
+        return lesson_loss(tree, rows.__getitem__, aim)
+
+    plain = [alone(one) for one in lessons]
+    metrics, learned = exact.learn(lessons, aim)
+    assert exact.optim_step(0.0, 1.0)["grad_norm"] > 0
+    assert metrics["loss"] == pytest.approx(np.mean([one.loss for one in plain]), rel=2e-3)
+    assert metrics["format"] == pytest.approx(np.mean([one.lost for one in plain]), rel=2e-3)
+    for got, one in zip(learned, plain, strict=True):
+        for a, b in zip(got, one.logp, strict=True):
+            np.testing.assert_allclose(a, b, atol=5e-3)
 
 
 def test_prompts_without_a_common_start_and_tiny_replies_can_be_trained(exact, contexts):
