@@ -220,6 +220,18 @@ details .scroll {
   outline: 1px solid var(--hair-strong);
   outline-offset: -4px;
 }
+.board {
+  min-width: 620px;
+}
+.board thead th {
+  padding-left: 0;
+}
+.board tr:nth-child(2) th {
+  font-size: var(--small);
+}
+.board :is(td, th):nth-child(4n + 1):not(:first-child, :last-child) {
+  border-right: 6px solid var(--bg);
+}
 .meter {
   position: relative;
   min-width: 96px;

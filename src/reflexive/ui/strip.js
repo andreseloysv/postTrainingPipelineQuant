@@ -1,4 +1,4 @@
-// The timeline: one bar per training step (average reward of its answers), a mark per exam, a line per
+// The timeline: one bar per training step (average reward while exploring), a mark per exam, a line per
 // promotion, and the playhead. Drag it like a video.
 
 import { era } from "./state.js";

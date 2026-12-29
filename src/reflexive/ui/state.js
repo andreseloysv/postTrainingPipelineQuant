@@ -15,6 +15,7 @@ export const empty = () => ({
   tasks: null,
   texts: new Map(), // "task-sample" -> live text
   episodes: null,
+  orders: null, // where a run learns from every order: the windows of this step with all rewards and probabilities
   finished: null, // share of this step's answers that ended in an order
   train: [],
   gates: [],
@@ -51,7 +52,7 @@ export function apply(state, event) {
     case "tasks":
       state.tasks = event.tasks;
       state.texts = new Map();
-      state.episodes = null;
+      state.episodes = state.orders = null;
       break;
     case "text":
       state.texts.set(`${event.task}-${event.sample}`, event);
@@ -59,6 +60,11 @@ export function apply(state, event) {
     case "episodes":
       state.episodes = event.groups;
       state.finished = event.finished;
+      break;
+    case "orders":
+      state.orders = event;
+      state.episodes = event.windows.map((window) => likeliest(window, state.run.orders));
+      state.finished = event.windows.reduce((sum, { finished }) => sum + finished, 0) / event.windows.length;
       break;
     case "train":
       state.train.push(event);
@@ -84,6 +90,31 @@ export function apply(state, event) {
   }
   return state;
 }
+
+/** The orders that the policy would place most often in a window, in the shape of answers. `mean` is what it would
+ *  earn there on average, and an order is worth learning when it earns more than that. */
+function likeliest({ rewards, policy }, orders, n = 8) {
+  const mean = rewards.reduce((sum, reward, k) => sum + reward * policy[k], 0);
+  const top = orders.map((_, k) => k).sort((a, b) => policy[b] - policy[a]).slice(0, n);
+  return { mean, samples: top.map((k) => ({ order: orders[k], reward: rewards[k], advantage: rewards[k] - mean })) };
+}
+
+/** What the policy places in an exam: it writes the likeliest strategy, then the likeliest lookback, then the size.
+ *  A language model writes numbers digit by digit, so it first settles whether the size is a full one. */
+export function placed(policy, { orders, language_model }) {
+  const words = [(o) => o.strategy, (o) => o.lookback, language_model && ((o) => o.size === 1), (o) => o.size];
+  let left = orders.map((_, k) => k);
+  for (const word of words.filter(Boolean)) {
+    const shares = new Map();
+    for (const k of left) shares.set(word(orders[k]), (shares.get(word(orders[k])) ?? 0) + policy[k]);
+    const [best] = [...shares].reduce((a, b) => (b[1] > a[1] ? b : a));
+    left = left.filter((k) => word(orders[k]) === best);
+  }
+  return left[0];
+}
+
+/** Where a run learns from every order, nobody writes answers. */
+export const stationName = (key, name, run) => (key === "answers" && run?.orders ? "Orders" : name);
 
 export function stateAt(events, count) {
   const state = empty();

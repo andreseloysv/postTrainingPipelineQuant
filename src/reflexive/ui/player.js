@@ -8,6 +8,7 @@ const HOLD = {
   eval: 900,
   tasks: 1500,
   episodes: 2000,
+  orders: 2000,
   train: 1700,
   gate: 3600,
   promoted: 2000,

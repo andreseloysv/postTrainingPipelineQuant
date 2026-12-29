@@ -17,6 +17,11 @@ export const h = (tag, props, ...children) => fill(document.createElement(tag), 
 export const svg = (tag, props, ...children) =>
   fill(document.createElementNS("http://www.w3.org/2000/svg", tag), props, children);
 
+/** Changes a text only when it is another one, so that nothing is selected or read out again for nothing. */
+export function say(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 /** A strong first line and the lines under it, for tooltips. */
 export const lines = (strong, ...rest) => [h("b", null, strong), ...rest.filter(given).map((text) => h("span", null, text))];
 

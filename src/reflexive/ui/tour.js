@@ -47,10 +47,18 @@ const STOPS = [
     text: () => "The hidden bars are revealed and every order is traded on them, with fees, slippage and a charge for risk. The white line is the average of the window. What the market did to everyone cancels out; what remains is the decision.",
   },
   {
+    station: "answers",
+    at: (events) => first(events, type("orders")),
+    title: "Every order gets a grade",
+    text: ({ run }) => `The hidden bars are revealed, and the verifier trades all ${run.orders.length} orders of the list on them, with fees, slippage and a charge for risk. That takes a fraction of the time that writing a few answers takes, so nothing has to be written here. The model says how likely it is to place each order.`,
+  },
+  {
     station: "model",
     at: (events) => first(events, type("train")),
     title: "Credit flows back into the model",
-    text: () => "The best answers of a group become more likely, the others less. Only small adapters on top of the frozen model change. A charge for drifting keeps it from settling on one favourite strategy too early.",
+    text: ({ run }) => run.orders
+      ? "Every order that pays more than the others becomes more likely, all at once. Only small adapters on top of the frozen model change. A charge for leaving the undecided start keeps it from settling on one favourite strategy too early."
+      : "The best answers of a group become more likely, the others less. Only small adapters on top of the frozen model change. A charge for drifting keeps it from settling on one favourite strategy too early.",
   },
   {
     station: "gate",

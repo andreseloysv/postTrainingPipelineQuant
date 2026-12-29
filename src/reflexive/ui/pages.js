@@ -1,6 +1,6 @@
-import { BarChart, DotPlot, LineChart, legend, matrix, spark } from "./charts.js";
-import { h, mean, minus, orderText, part, percent, plain, signed, svg, table, whole } from "./dom.js";
-import { captured, caution, era, rivals } from "./state.js";
+import { BarChart, board, DotPlot, LineChart, legend, matrix, spark } from "./charts.js";
+import { h, mean, minus, orderText, part, percent, plain, say, signed, svg, table, whole } from "./dom.js";
+import { captured, caution, era, placed, rivals } from "./state.js";
 
 export const STATIONS = [
   ["overview", "Overview"],
@@ -230,7 +230,7 @@ const views = {
         heading.textContent = `${revealed ? named : `Window ${i + 1}`}, one point every two hours`;
         key.show([revealed], () => legend(
           ["what the model saw", "line", LEARNING],
-          revealed ? ["what came next", "line", INK] : ["hidden until all answers are in", "veil"],
+          revealed ? ["what came next", "line", INK] : [run.orders ? "hidden until the orders are graded" : "hidden until all answers are in", "veil"],
         ));
         const hours = (prices, from) => prices.map((p, k) => [from + 2 * k, p]);
         const before = 2 - 2 * task.path.length;
@@ -296,14 +296,65 @@ const views = {
     };
   },
 
+  /** The answers page of a run that learns from every order. */
+  orders(ctx) {
+    const heading = h("h3");
+    const rewards = part({ class: "scroll" });
+    const chances = part({ class: "scroll" });
+    const pull = part();
+    const windows = part({ class: "scroll" });
+    return {
+      title: "Orders",
+      lead: ({ run }) => `The verifier trades all ${run.orders.length} orders of a list on the hidden future of every window. The model says how likely it is to place each one and learns from the whole table. It writes nothing until the next exam.`,
+      missing: ({ tasks }) => !tasks && "The first orders are graded when training starts.",
+      body: [
+        h("section", { class: "main" }, heading,
+          h("h4", null, "What each order would have earned", h("span", null, "the best one is outlined")), rewards.node,
+          h("h4", null, "How likely the model is to place it", h("span", null, "outlined: what it would place in an exam")), chances.node),
+        section("side", "What it learns from this window", pull.node),
+        section(null, "The windows of this step", windows.node),
+      ],
+      update(state) {
+        const { tasks, orders, run } = state;
+        const i = Math.min(ctx.picked.task, tasks.length - 1);
+        const window = orders?.windows[i];
+        const revealed = Boolean(orders);
+        const best = window && window.rewards.indexOf(Math.max(...window.rewards));
+        heading.textContent = `Window ${i + 1}${revealed && tasks[i].regime ? `, ${windowName(tasks[i], i, true)}` : ""}`;
+        rewards.show([window, run], () => board(run.orders, window?.rewards, { marked: best, both: true, least: 0.25, format: signed }));
+        chances.show([window, run], () => board(run.orders, window?.policy, { marked: window && placed(window.policy, run), least: 0.05, format: percent }));
+        pull.show([window, run], () => (window ? pulled(window, orders.aim, run) : quiet("The orders are graded in a moment.")));
+        windows.show([orders, tasks, i], () => table(
+          ["Window", "Best order", "Earns", "It would place", "Earns", "On average", "Finishes"],
+          tasks.map((task, k) => {
+            const one = orders?.windows[k];
+            const name = windowName(task, k, revealed);
+            if (!one) return { pick: () => ctx.pick({ task: k }), selected: k === i, cells: [name, "", "", "", "", "", ""] };
+            const [top, own] = [one.rewards.indexOf(Math.max(...one.rewards)), placed(one.policy, run)];
+            return {
+              pick: () => ctx.pick({ task: k }),
+              selected: k === i,
+              cells: [
+                name, orderText(run.orders[top]), signed(one.rewards[top]), orderText(run.orders[own]), signed(one.rewards[own]),
+                signed(one.rewards.reduce((sum, r, o) => sum + r * one.policy[o], 0), 3), percent(one.finished),
+              ],
+            };
+          })));
+      },
+    };
+  },
+
   model() {
+    // `meaning` has a second text for runs that learn from every order.
     const small = (key, name, meaning, format = plain) => {
       const value = h("b");
+      const note = quiet();
       const chart = new LineChart({ height: 132, label: name, format, numbers: false, smooth: 12 });
-      const node = h("section", { class: "third" }, h("header", null, h("h3", null, name), value), chart.node, quiet(meaning));
+      const node = h("section", { class: "third" }, h("header", null, h("h3", null, name), value), chart.node, note);
       return {
         node,
-        update(rows) {
+        update(rows, run) {
+          say(note, [meaning].flat().at(run.orders ? -1 : 0));
           const points = rows.filter((r) => r[key] !== undefined && r[key] !== null).map((r) => [r.step, r[key]]);
           node.hidden = !points.length;
           if (!points.length) return;
@@ -313,10 +364,11 @@ const views = {
       };
     };
     const curves = [
-      small("reward", "Reward while exploring", "Average of all answers of a step, wrong tries included.", signed),
-      small("finished", "Finished orders", "Share of answers that end in a valid order with is_done.", percent),
-      small("entropy", "Entropy", "How undecided the policy still is, in nats per token."),
-      small("kl", "Drift", "How far its answers have moved from the warm start, in nats per answer."),
+      small("reward", "Reward while exploring", ["Average of all answers of a step, wrong tries included.", "What it would earn on average if it placed every order as often as it finds it likely."], signed),
+      small("finished", "Finished orders", ["Share of answers that end in a valid order with is_done.", "How likely it is to finish an order with is_done. One without it fails."], percent),
+      small("entropy", "Entropy", ["How undecided the policy still is, in nats per token.", "How undecided the policy still is about the order, in nats."]),
+      small("kl", "Drift", ["How far its answers have moved from the warm start, in nats per answer.", "How far its choice of orders has moved from trying all alike, in nats."]),
+      small("format", "Format", "What it still loses on words that only have to keep the format, in nats per window."),
       small("luck", "Luck", "How much of the difference between rewards comes from the windows, not from the decisions. Comparing within a window removes it.", percent),
       small("grad_norm", "Gradient norm", "Size of one update before it is clipped."),
     ];
@@ -339,13 +391,16 @@ const views = {
       ],
       update({ run, train }) {
         const last = train.at(-1);
-        gap.textContent = run.language_model ? "The sampler gap compares the model that answers with the one that learns. It has to stay near zero." : "";
+        gap.textContent = run.orders
+          ? "Nothing is written in training. The model reads all orders as one tree of words, and one pass says how likely each of them is."
+          : run.language_model ? "The sampler gap compares the model that answers with the one that learns. It has to stay near zero." : "";
         const rows = train.length > 400 ? train.filter((_, i) => i % 4 === 0) : train;
-        curves.forEach((c) => c.update(rows));
+        curves.forEach((c) => c.update(rows, run));
+        const writes = !run.orders;
         steps.show([last], () => table(
-          ["Step", "Reward", "Windows used", "Tokens", "Answering", "Learning", run.language_model && "Sampler gap"].filter(Boolean),
+          ["Step", "Reward", "Windows used", "Tokens", writes && "Answering", "Learning", writes && run.language_model && "Sampler gap"].filter(Boolean),
           train.slice(-8).reverse().map((t) => [
-            t.step, signed(t.reward, 3), `${t.groups_used} of ${run.config.rl.tasks}`, whole(t.tokens), seconds(t.rollout_seconds), seconds(t.train_seconds), run.language_model && plain(t.sampler_gap, 4),
+            t.step, signed(t.reward, 3), `${t.groups_used} of ${run.config.rl.tasks}`, whole(t.tokens), writes && seconds(t.rollout_seconds), seconds(t.train_seconds), writes && run.language_model && plain(t.sampler_gap, 4),
           ].filter((cell) => cell !== false))));
         const most = Math.max(...last.layers, 1e-9);
         const first = last.layers.findIndex((v) => v > 0);
@@ -532,6 +587,26 @@ function judged({ episodes, run }, i, j, ctx) {
   ];
 }
 
+/** Per strategy: how likely it is now, and the two best policies for this window alone that it is pulled towards. */
+function pulled({ rewards, policy }, { charge, cover }, { orders, strategies }) {
+  const of = (name) => orders.map((_, k) => k).filter((k) => orders[k].strategy === name);
+  const prior = orders.map(({ strategy }) => 1 / strategies.length / of(strategy).length);
+  const best = (price) => {
+    const weight = rewards.map((reward, k) => prior[k] * Math.exp(reward / price));
+    const all = weight.reduce((a, b) => a + b);
+    return weight.map((w) => w / all);
+  };
+  const share = (all, name) => percent(of(name).reduce((sum, k) => sum + all[k], 0));
+  const [pays, right] = [best(charge), best(cover)];
+  return [
+    table(["Strategy", "The model", "Pays here", "Stays in play"], strategies.map((name) => [
+      name === "flat" ? "flat, stay out" : name, share(policy, name), share(pays, name), share(right, name),
+    ])),
+    quiet("The model is pulled towards both columns on the right, half and half. “Pays here” asks what would earn most. “Stays in play” is more patient: it keeps every strategy that was right in some window, so that none is lost before the model has learned when to use it."),
+    quiet(`An order without is_done fails with −1, and the model has to find that out as well. Leaving the undecided start costs ${plain(charge)} per nat in the first column and ${plain(cover)} in the second.`),
+  ];
+}
+
 const talk = ({ turns }) =>
   turns.flatMap(({ text, reply }) => [h("p", { class: "talk model" }, text), reply && h("p", { class: "talk" }, reply)]);
 
@@ -555,7 +630,7 @@ export class Page {
   }
 
   show(station, state) {
-    const name = station === "market" && state.market?.calendar ? "calendar" : station;
+    const name = station === "market" && state.market?.calendar ? "calendar" : station === "answers" && state.run?.orders ? "orders" : station;
     if (name !== this.name) {
       this.name = name;
       this.view = views[name](this.ctx);

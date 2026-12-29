@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
@@ -225,6 +225,7 @@ class Pipeline:
             does = [summary(logp, row) for logp, row in zip(learned, rewards, strict=True)]
             self._emit(
                 "orders",
+                aim=asdict(self._aim()),
                 windows=[
                     {"task": task.id, "rewards": row, "policy": np.exp(logp[0]), "finished": do["finished"]}
                     for task, row, logp, do in zip(tasks[:_SHOWN_TASKS], rewards, learned, does, strict=False)

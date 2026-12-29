@@ -1,14 +1,15 @@
-import { h, lines, percent, signed, whole } from "../dom.js";
+import { h, lines, percent, say, signed, whole } from "../dom.js";
+import { stationName } from "../state.js";
 
 /** Names over the stations of the loop, each with a short note on what is happening there. */
 export class Labels {
   /** `make(key, name, note)` returns the element for one station. */
   constructor(world, root, stations, make) {
     this.items = new Map(stations.map(([key, name]) => {
-      const note = h("span");
-      const node = make(key, h("b", null, name), note);
+      const [title, note] = [h("b", null, name), h("span")];
+      const node = make(key, title, note);
       root.append(node);
-      return [key, { node, note }];
+      return [key, { node, name, title, note }];
     }));
     world.stage.onDraw(() => root.hidden || this.place(world));
   }
@@ -29,12 +30,15 @@ export class Labels {
     const text = {
       market: market && (market.calendar ? `${market.calendar.symbol}, one year` : market.efficiency > 0.005 ? `${percent(market.efficiency)} harvested` : "untouched"),
       tasks: tasks && `${run.config.rl.tasks} windows`,
-      answers: episodes ? `${percent(finished)} finished` : tasks && "writing",
+      answers: run?.orders ? (episodes ? `${run.orders.length} per window` : tasks && "grading") : episodes ? `${percent(finished)} finished` : tasks && "writing",
       model: run && run.model.replace(/-4bit$/, ""),
       gate: gate ? `${gate.checks.filter((c) => c.passed).length} of ${gate.checks.length} passed` : run && "no exam yet",
       league: run && (league.length ? `${league.length} promoted` : "no champion yet"),
     };
-    for (const [key, { note }] of this.items) if (note.textContent !== (text[key] || "")) note.textContent = text[key] || "";
+    for (const [key, { name, title, note }] of this.items) {
+      say(title, stationName(key, name, run));
+      say(note, text[key] || "");
+    }
   }
 
   mark(station) {

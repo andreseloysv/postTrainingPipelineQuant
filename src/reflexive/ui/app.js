@@ -1,10 +1,10 @@
-import { h, percent, signed } from "./dom.js";
+import { h, percent, say, signed } from "./dom.js";
 import { Page, STATIONS } from "./pages.js";
 import { Player, SPEEDS } from "./player.js";
 import { Labels, tellDay } from "./scene/labels.js";
 import { World } from "./scene/world.js";
 import { Source } from "./source.js";
-import { captured, era } from "./state.js";
+import { captured, era, stationName } from "./state.js";
 import { Strip } from "./strip.js";
 import { Tour } from "./tour.js";
 
@@ -147,6 +147,7 @@ function draw() {
   drawn = performance.now();
   if (!station) return;
   const { state } = player;
+  tabs.forEach((tab, i) => say(tab, stationName(...STATIONS[i], state.run)));
   page.show(station, state);
   $("page").toggleAttribute("data-empty", !player.events.length);
   arrange(player.events.length ? page.figure : null);

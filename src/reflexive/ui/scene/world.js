@@ -107,6 +107,7 @@ export class World {
         lanes.write(event.task, event.sample, state.tasks.length, Math.min(1, event.text.length / 190), event.finished);
         break;
       case "episodes":
+      case "orders":
         lanes.show(state);
         break;
       case "train":

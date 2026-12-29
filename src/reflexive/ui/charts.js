@@ -339,6 +339,36 @@ export function spark({ path, ahead }, revealed) {
     revealed && svg("path", { class: "line", stroke: "var(--ink)", d: line([path[now], ...ahead], now) }));
 }
 
+/** One number per order of the list: a block of columns per strategy, a row per lookback, and staying out at the end.
+ *  `both`: numbers below zero have a colour of their own. `least`: the full colour stands for at least this much. */
+export function board(orders, values, { marked, both = false, least, format }) {
+  const strategies = [...new Set(orders.map(({ strategy }) => strategy))].filter((name) => name !== "flat");
+  const [lookbacks, sizes] = ["lookback", "size"].map((word) => [...new Set(orders.filter((o) => o.strategy !== "flat").map((o) => o[word]))]);
+  const full = Math.max(least, ...(values ?? []).map(Math.abs));
+  const cell = (k, props) => {
+    const value = values?.[k];
+    const share = value === undefined ? 0 : Math.min(1, Math.abs(value) / full);
+    return h("td", {
+      ...props,
+      class: k === marked ? "right" : null,
+      style: {
+        background: `color-mix(in oklab, var(${both && value < 0 ? "--loss" : "--learning"}) ${Math.round(share * 100)}%, var(--raised))`,
+        color: share > 0.73 && !(both && value < 0) ? "var(--bg)" : share > 0.02 ? "var(--ink)" : "var(--dim)",
+      },
+    }, value === undefined ? "" : format(value));
+  };
+  const find = (strategy, lookback, size) => orders.findIndex((o) => o.strategy === strategy && o.lookback === lookback && o.size === size);
+  return h("table", { class: "matrix board" },
+    h("colgroup", null, h("col")), ...strategies.map(() => h("colgroup", { span: sizes.length })), h("colgroup", null, h("col")),
+    h("thead", null,
+      h("tr", null, h("td"), strategies.map((name) => h("th", { scope: "colgroup", colspan: sizes.length }, name)), h("th", { scope: "col", rowspan: 2 }, "stay out")),
+      h("tr", null, h("th", { scope: "col" }, "lookback"), strategies.flatMap(() => sizes.map((size) => h("th", { scope: "col" }, String(size)))))),
+    h("tbody", null, lookbacks.map((lookback, row) => h("tr", null,
+      h("th", { scope: "row" }, String(lookback)),
+      strategies.flatMap((name) => sizes.map((size) => cell(find(name, lookback, size)))),
+      row ? null : cell(orders.length - 1, { rowspan: lookbacks.length })))));
+}
+
 /** Which strategy was chosen in which market state. The darker cell is the rarer choice. */
 export function matrix(counts, rows, columns) {
   return h("table", { class: "matrix" },
