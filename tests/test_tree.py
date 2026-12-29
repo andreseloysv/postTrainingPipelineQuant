@@ -54,7 +54,7 @@ def test_with_one_charge_the_target_is_the_usual_one(charge):
 
 
 def test_a_lower_charge_for_the_rest_shows_the_good_order_among_bad_ones():
-    rewards = np.array([0.15, -0.3, -0.3, -0.05, -0.05, 0.0])
+    rewards = np.array([0.08, -0.3, -0.3, -0.05, -0.05, 0.0])
     choice = Choice([[i] for i in range(6)], rewards, np.array([1, 1, 1, 1.5, 1.5, 3]) / 9)
     for detail, trades in ((1.0, False), (0.2, True)):
         first, rest = targets(choice, GROUPS, 0.1, detail)
