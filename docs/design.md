@@ -254,6 +254,33 @@ The newest weights can also break for a moment. At steps 358 and 359 of the firs
 answers contained a call that nobody can read, for example with a comma in the place of a colon. At step 360 all of
 them were fine again. The average finished every order in the exam of that step.
 
+**Grading every order instead of a few answers** *(settings `orders`)*. What the model decides is short: a strategy, a
+lookback and a size, or to stay out. That makes 49 orders, and the market of a window can be played again with each of
+them. For twelve windows this takes a fiftieth of a second, while writing six answers to each takes about 15 seconds.
+So in this mode nothing is written in training:
+
+- The words of all 49 orders form a tree in which every common beginning appears once. One pass over it gives the
+  model's probability of each order.
+- The update follows from the whole table of rewards and not from an estimate out of six answers. These are
+  [expected policy gradients](https://arxiv.org/abs/1706.05374), for a language model.
+- Half of the signal asks what earns most on average, KL(p ‖ p\*). The other half asks what would have been right in this
+  window, KL(p\* ‖ p), with three times the charge. The first alone drops a strategy that loses on average, as described
+  above. The second alone follows every accident of the future.
+- Finishing an order is one more choice. Without `is_done` the reward is −1, and the model has to find that out. The
+  words between the decisions only have to keep the format.
+- Exams stay as they are. There the model writes its answer word by word, and the harness takes or refuses it.
+
+Nothing goes in that a sampled answer could not have brought: these are the rewards of training windows, and exams use
+others. Two things get lost. The list holds orders only, so the model cannot learn when a backtest pays. And the verifier
+must be able to play a window again. Results that exist once, such as real fills that move the market, cannot be used
+this way.
+
+**A harder market pays less, so the charge has to shrink with it.** In the first market the best order of a window earns
+0.40 on average, in the last ones less than half of that. With a fixed charge being undecided gets cheaper and cheaper in
+comparison, and an undecided policy earns most by staying out. The first version did exactly that: it stayed out of the
+traps, and of a third of the real setups, too. Now both charges are a share of what the best order of a window earns in
+the training windows of the current market.
+
 ## 5. The gate
 
 A checkpoint becomes champion only if it passes all six checks:

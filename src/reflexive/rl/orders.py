@@ -3,7 +3,7 @@
 A policy that writes a handful of answers per window learns from those only. But what it decides here is
 short: a strategy, a lookback and a size, or to stay out. The market of the arena and recorded prices can
 both be traded again with another order, so the verifier can grade the whole list. For twelve windows that
-takes a fiftieth of a second, while writing six answers to each of them takes twenty.
+takes a fiftieth of a second, while writing six answers to each of them takes about fifteen.
 
 So nothing is sampled in training. The policy says how likely each order is, and what an update should do
 follows from the full table of rewards instead of an estimate: expected policy gradients (Ciosek and
