@@ -7,9 +7,10 @@ import numpy as np
 import pytest
 
 from reflexive.config import RL, Config, Eval, Market, load
-from reflexive.evals.evaluate import GRID, evaluate, order_rewards
+from reflexive.evals.evaluate import evaluate, grade
 from reflexive.pipeline import Pipeline
 from reflexive.policy.linear import LinearPolicy
+from reflexive.rl.orders import BOARD
 from reflexive.store import Store, plain
 
 
@@ -115,7 +116,7 @@ def test_the_charge_shrinks_with_what_the_market_pays(tmp_path):
     pipeline._prepare()
     pipeline._train_step()
     easy = pipeline._aim()
-    best = order_rewards(pipeline.forge.train(-1 % 2**31, 320), GRID, pipeline.config).max(axis=0).mean()
+    best = grade(pipeline.forge.train(-1 % 2**31, 320), BOARD.orders, pipeline.config).rewards.max(axis=0).mean()
     assert (easy.charge, easy.cover) == (pytest.approx(0.25 * best), pytest.approx(0.75 * best))
     pipeline.params = replace(pipeline.params, edges=tuple(edge / 2 for edge in pipeline.params.edges), generation=1)
     pipeline._open_market()

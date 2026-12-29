@@ -9,7 +9,7 @@ bar t-1. `tests/test_market.py` changes the future and checks that no earlier po
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -24,10 +24,18 @@ class Costs:
     fee_bps: float = 4.0
     # Slippage grows with volatility: 5% of one bar's volatility per unit traded.
     slip_vol: float = 0.05
+    # What an order of one's own does to the price. By the square-root law a unit costs as much of a bar's volatility
+    # as the square root of the trade's share of the volume: 0.3 if a full position is 9% of what trades in a bar, 0.6
+    # if it is 36%. With 24 bars a day that is 0.4% and 1.5% of the volume of a day.
+    impact: float = 0.0
 
     def per_unit(self, sigma: np.ndarray) -> np.ndarray:
-        """Cost of trading one unit, in units of per-bar volatility."""
+        """Cost of trading one unit, in units of per-bar volatility. Impact comes on top, it depends on the size."""
         return self.fee_bps * 1e-4 / sigma + self.slip_vol
+
+    def replayed(self) -> Costs:
+        """What a replay of recorded prices knows: the market it replays never saw the order."""
+        return replace(self, impact=0.0)
 
 
 def reference_vol(history: np.ndarray) -> np.ndarray:
@@ -65,9 +73,20 @@ def positions(strategy: int, lookback: int, history: np.ndarray, future: np.ndar
     return out
 
 
+def traded(position: np.ndarray) -> np.ndarray:
+    """How much is bought or sold per bar, entry and exit included."""
+    amount = np.abs(np.diff(position, axis=-1, prepend=0.0))
+    amount[..., -1] += np.abs(position[..., -1])
+    return amount
+
+
 def pnl(position: np.ndarray, future: np.ndarray, sigma: np.ndarray, costs: Costs) -> np.ndarray:
     """Net result per bar in units of per-bar volatility, entry and exit included."""
-    traded = np.abs(np.diff(position, axis=-1, prepend=0.0))
-    traded[..., -1] += np.abs(position[..., -1])
-    scale = sigma[..., None]
-    return position * future / scale - costs.per_unit(scale) * traded
+    amount, scale = traded(position), sigma[..., None]
+    net = position * future / scale - costs.per_unit(scale) * amount
+    return net - costs.impact * amount**1.5 if costs.impact else net
+
+
+def net_result(x: np.ndarray) -> np.ndarray:
+    """What a window brings in all, in the unit of rewards but without their charge for risk."""
+    return x.sum(axis=-1) / np.sqrt(x.shape[-1])

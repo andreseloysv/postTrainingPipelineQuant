@@ -15,12 +15,13 @@ from pathlib import Path
 import numpy as np
 
 from reflexive.env.harness import parse
+from reflexive.market.execution import STRATEGIES
 from reflexive.policy.base import Completion, Datum, Loss, OnText
 from reflexive.rl.tree import Aim, Lesson, lesson_loss
-from reflexive.rl.warmup import LOOKBACKS, SIZES, call_text
+from reflexive.rl.warmup import LOOKBACKS, call_text, sizes
 
 _TOOLS = ("backtest", "order")
-_HEADS = {"tool": 2, "strategy": 4, "lookback": len(LOOKBACKS), "size": len(SIZES), "is_done": 2}
+_HEADS = ("tool", "strategy", "lookback", "size", "is_done")
 _FEATURES = 10
 
 
@@ -57,9 +58,11 @@ class LinearPolicy:
     name = "linear softmax, 5 heads"
     is_language_model = False
 
-    def __init__(self, seed: int = 0):
+    def __init__(self, seed: int = 0, size_step: float = 0.25):
         self._rng = np.random.default_rng(seed)
-        self._w = {head: np.zeros((n, _FEATURES)) for head, n in _HEADS.items()}
+        self._sizes = sizes(size_step)
+        options = (len(_TOOLS), len(STRATEGIES), len(LOOKBACKS), len(self._sizes), 2)
+        self._w = {head: np.zeros((n, _FEATURES)) for head, n in zip(_HEADS, options, strict=True)}
         self._start = self.get_state()["w"]
         self._reset_optimizer()
 
@@ -81,8 +84,11 @@ class LinearPolicy:
         call = parse(text)
         tokens = [_TOOLS.index(call.tool), call.strategy, LOOKBACKS.index(call.lookback)]
         if call.tool == "order":
-            tokens += [SIZES.index(call.size), int(call.is_done)]
+            tokens += [self._sizes.index(call.size), int(call.is_done)]
         return Completion(text, tokens, self._logprobs(self._w, context, tokens))
+
+    def encode_all(self, texts: Sequence[str], context: LinearContext) -> list[list[int]]:
+        return [self.encode(text, context).tokens for text in texts]
 
     def numbers(self, tokens: Sequence[int]) -> list[bool]:
         return [head in ("lookback", "size") for head, _ in zip(_HEADS, tokens, strict=False)]
@@ -111,7 +117,7 @@ class LinearPolicy:
                     choices.append(int(p.argmax()))
             tool, strategy, lookback, size, done = choices
             tokens = choices if tool == 1 else choices[:3]
-            text = call_text(_TOOLS[tool], strategy, LOOKBACKS[lookback], SIZES[size], bool(done))
+            text = call_text(_TOOLS[tool], strategy, LOOKBACKS[lookback], self._sizes[size], bool(done))
             if on_text is not None:
                 on_text(i, text, True)
             out.append(Completion(text, tokens, self._logprobs(self._w, context, tokens)))
@@ -143,14 +149,14 @@ class LinearPolicy:
 
     def learn(self, lessons: Sequence[Lesson], aim: Aim) -> tuple[dict[str, float], list[list[np.ndarray]]]:
         """The n-th token of a reply comes from the n-th head, whatever was said before."""
-        heads, learned = list(_HEADS), []
+        learned = []
         for lesson in lessons:
             phi = _features(lesson.context.observation)
-            logits = [self._w[head] @ phi for head in heads]
+            logits = [self._w[head] @ phi for head in _HEADS]
             depth = lesson.tree.depth
             one = lesson_loss(lesson.tree, [logits[d] for d in depth].__getitem__, aim)
             for node, gradient in one.gradients.items():
-                self._grad[heads[depth[node]]] += np.outer(gradient, phi) / len(lessons)
+                self._grad[_HEADS[depth[node]]] += np.outer(gradient, phi) / len(lessons)
             learned.append(one)
         metrics = {
             "loss": float(np.mean([one.loss for one in learned])),

@@ -39,7 +39,7 @@ from reflexive import configs
 from reflexive.config import RL, Config, Eval, Market, load
 from reflexive.env.harness import BadCall, Episode, Order, describe, parse
 from reflexive.env.tasks import ArenaForge, Task
-from reflexive.evals.evaluate import order_rewards, placebo, yardsticks
+from reflexive.evals.evaluate import grade, placebo, yardsticks
 from reflexive.evals.gate import decide
 from reflexive.evals.stats import deflated_sharpe, paired_gain, per_moment, sharpe
 from reflexive.market.arena import REGIMES, MarketParams
@@ -49,8 +49,9 @@ from reflexive.market.real import RealForge
 from reflexive.pipeline import Pipeline
 from reflexive.policy.linear import LinearPolicy
 from reflexive.rl.grpo import advantages, drawn, luck_share, softmax
+from reflexive.rl.orders import BOARD
 from reflexive.rl.rollout import judge, run_episodes
-from reflexive.rl.warmup import LOOKBACKS, SIZES
+from reflexive.rl.warmup import LOOKBACKS
 from reflexive.server import PAGE
 from reflexive.store import Store
 
@@ -62,7 +63,7 @@ def words() -> None:
     forge = ArenaForge(config, MarketParams())
     choose, test = forge.train(1, 6000), forge.train(2, 3000)
     grid = [Order(s, lb, size) for s, lb, size in product(range(3), LOOKBACKS, (0.5, 1.0))] + [Order(3, 24, 0.0)]
-    chosen, scored = order_rewards(choose, grid, config), order_rewards(test, grid, config)
+    chosen, scored = (grade(tasks, grid, config).rewards for tasks in (choose, test))
     print(f"one order for everything      {scored[chosen.mean(axis=1).argmax()].mean():+.3f}")
 
     columns = [FEATURES.index(name) for name in ("trend_96", "variance_ratio", "vol_ratio")]
@@ -107,8 +108,8 @@ def _windows() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     config = Config(market=Market(futures=16))
     forge = ArenaForge(config, MarketParams())
     test = forge.train(2, 6000)
-    marks = yardsticks(forge.train(1, 3000), test, config)
-    earns = order_rewards(test, [Order(s, 48, 0.5) for s in range(4)], config)
+    marks = yardsticks(forge.train(1, 3000), test, BOARD, config)
+    earns = grade(test, [Order(s, 48, 0.5) for s in range(4)], config).rewards
     right = np.array([task.regime for task in test])
     wrong = np.stack([earns[(right + k) % 4, np.arange(len(test))] for k in (1, 2, 3)])
     return marks.best_rewards, wrong, marks.fixed_rewards
@@ -170,7 +171,7 @@ def coins(draws: int = 400) -> None:
     forge = RealForge(config, 0)
     tasks = forge.held_out(450)
     hours = np.array([task.cluster for task in tasks])
-    rewards = order_rewards(tasks, [Order(0, 48, 1.0)], config)[0]
+    rewards = grade(tasks, [Order(0, 48, 1.0)], config).rewards[0]
     table = rewards.reshape(-1, len(forge.history.symbols)).T  # the coins of one hour are neighbours
     pairs = np.corrcoef(table)[np.triu_indices(len(table), 1)]
     print(f"momentum on five coins at the same hour: average correlation {pairs.mean():.2f}")
@@ -227,8 +228,8 @@ def _earned() -> tuple[np.ndarray, list[Task]]:
     """[strategies, their settings, windows]: what every order earns in 800 windows of the arena."""
     config = Config(market=Market(futures=64))
     tasks = ArenaForge(config, MarketParams()).train(1, 800)
-    grid = [Order(s, lb, size) for s, lb, size in product(range(4), LOOKBACKS, SIZES)]
-    return order_rewards(tasks, grid, config).reshape(4, -1, len(tasks)), tasks
+    grid = [Order(s, lb, size) for s, lb, size in product(range(4), LOOKBACKS, BOARD.sizes)]
+    return grade(tasks, grid, config).rewards.reshape(4, -1, len(tasks)), tasks
 
 
 def credit(weight: float = 0.1) -> None:
@@ -323,7 +324,7 @@ def signal() -> None:
         here, mine = state == k, (state == k) & (strategy == k)
         compare(f"{REGIMES[k]}: {right}, not another strategy", mine, here & ~mine)
         if right != "flat":
-            earns = order_rewards([t for t in tasks if t.regime == k], [Order(k, lb, 0.5) for lb in LOOKBACKS], config)
+            earns = grade([t for t in tasks if t.regime == k], [Order(k, lb, 0.5) for lb in LOOKBACKS], config).rewards
             best, worst = (LOOKBACKS[pick(earns.mean(axis=1))] for pick in (np.argmax, np.argmin))
             compare(f"{REGIMES[k]}: {right} over {best} bars, not {worst}", mine & (lookback == best), mine & (lookback == worst))
 
@@ -397,27 +398,26 @@ def _reader(job: tuple[str, dict, dict], windows: int = 48_000, part: int = 2_00
     of its own, with every order graded."""
     _, settings, market = job
     size, futures = settings["eval"]["tasks"], settings["eval"]["futures"]
-    config = Config(seed=settings["seed"], market=Market(futures=4), eval=Eval(tasks=size, futures=futures))
+    hidden = Market(futures=4, impact=settings["market"].get("impact", 0.0))
+    config = Config(seed=settings["seed"], market=hidden, eval=Eval(tasks=size, futures=futures))
     params = MarketParams(tuple(market["edges"]), tuple(market["traps"]), generation=market["generation"])
     forge, phrases = ArenaForge(config, params), tuple(WORDS.values())
-    orders = [Order(s, lb, size) for s, lb, size in product(range(3), LOOKBACKS, SIZES)] + [Order(3, 24, 0.0)]
-
     shape = [len(known) for known in phrases]
 
     def cells(tasks: list[Task]) -> np.ndarray:
         places = np.array([[known.index(word) for known, word in zip(phrases, task.words, strict=True)] for task in tasks])
         return np.ravel_multi_index(tuple(places.T), shape)
 
-    total, count = np.zeros((np.prod(shape), len(orders))), np.zeros((np.prod(shape), 1))
+    total, count = np.zeros((np.prod(shape), len(BOARD))), np.zeros((np.prod(shape), 1))
     for k in range(windows // part):
         tasks = forge.train(k + 1, part)
         cell = cells(tasks)
-        np.add.at(total, cell, order_rewards(tasks, orders, config).T)
+        np.add.at(total, cell, grade(tasks, BOARD.orders, config, forge.costs).rewards.T)
         np.add.at(count, cell, 1)
     # Where few windows have the same words, the average over all of them counts, too.
     best = ((total + 8 * total.sum(axis=0) / count.sum()) / (count + 8)).argmax(axis=1)
     exam = forge.held_out(size)
-    return float(order_rewards(exam, orders, config)[best[cells(exam)], np.arange(size)].mean())
+    return float(grade(exam, BOARD.orders, config).rewards[best[cells(exam)], np.arange(size)].mean())
 
 
 def reader() -> None:

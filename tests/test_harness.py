@@ -11,7 +11,7 @@ from reflexive.market.arena import MarketParams
 from reflexive.market.features import FEATURES, WORDS, cutoffs, in_words
 from reflexive.policy.linear import LinearPolicy
 from reflexive.rl.rollout import judge
-from reflexive.rl.warmup import call_text, demonstrations, facts, random_reply, rounds
+from reflexive.rl.warmup import call_text, demonstrations, facts, random_reply, rounds, sizes
 
 CONFIG = Config()
 
@@ -113,7 +113,7 @@ def test_risk_is_charged_so_doubling_a_bet_does_not_double_the_reward():
 def test_demonstrations_are_valid_but_uninformative(task):
     rng = np.random.default_rng(0)
     strategies = rounds(rng)
-    calls = [parse(random_reply(Episode(task, 0, 3), next(strategies), rng)) for _ in range(4000)]
+    calls = [parse(random_reply(Episode(task, 0, 3), next(strategies), sizes(0.25), rng)) for _ in range(4000)]
     for name, values in {"lookback": (12, 24, 48, 96), "strategy": range(4)}.items():
         for value in values:
             assert np.mean([getattr(c, name) == value for c in calls]) == pytest.approx(0.25, abs=0.03)

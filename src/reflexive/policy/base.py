@@ -59,6 +59,9 @@ class Policy(Protocol):
     def encode(self, text: str, context: Any) -> Completion:
         """A given reply as tokens, for demonstrations."""
 
+    def encode_all(self, texts: Sequence[str], context: Any) -> list[list[int]]:
+        """The tokens of many replies at once."""
+
     def sample(
         self, contexts: Sequence[Any], max_tokens: int, temperature: float, on_text: OnText | None = None
     ) -> list[Completion]: ...

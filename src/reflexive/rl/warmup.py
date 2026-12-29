@@ -19,8 +19,12 @@ from reflexive.env.harness import Episode
 from reflexive.market.execution import STRATEGIES
 
 LOOKBACKS = (12, 24, 48, 96)
-SIZES = (0.25, 0.5, 0.75, 1.0)
 _BACKTEST_SHARE = 0.3
+
+
+def sizes(step: float) -> tuple[float, ...]:
+    """Every size from one step to the full risk budget."""
+    return tuple(round(k * step, 2) for k in range(1, round(1 / step) + 1))
 
 
 def facts(words: Sequence[str]) -> str:
@@ -41,13 +45,13 @@ def rounds(rng: np.random.Generator) -> Iterator[int]:
         yield from rng.permutation(len(STRATEGIES)).tolist()
 
 
-def random_reply(episode: Episode, strategy: int, rng: np.random.Generator) -> str:
+def random_reply(episode: Episode, strategy: int, size: Sequence[float], rng: np.random.Generator) -> str:
     may_test = len(episode.turns) + 1 < episode.max_turns
     lookback = int(rng.choice(LOOKBACKS))
     if may_test and rng.random() < _BACKTEST_SHARE:
         call = call_text("backtest", strategy, lookback)
     else:
-        call = call_text("order", strategy, lookback, float(rng.choice(SIZES)), bool(rng.random() < 0.5))
+        call = call_text("order", strategy, lookback, float(rng.choice(size)), bool(rng.random() < 0.5))
     return f"{facts(episode.task.words)} {call}"
 
 
@@ -57,12 +61,12 @@ def demonstrations(policy, tasks: Sequence, config, rng: np.random.Generator) ->
     from reflexive.rl.rollout import observe
 
     data = []
-    strategies = rounds(rng)
+    strategies, size = rounds(rng), sizes(config.rl.size_step)
     for task in tasks:
         episode = Episode(task, 0, config.harness.max_turns)
         context = policy.start(*episode.opening(), observe(episode))
         while not episode.done:
-            completion = policy.encode(random_reply(episode, next(strategies), rng), context)
+            completion = policy.encode(random_reply(episode, next(strategies), size, rng), context)
             data.append(Datum(context, completion.tokens, completion.logprobs, 1.0))
             reply = episode.receive(completion.text, context, completion)
             if reply is not None:

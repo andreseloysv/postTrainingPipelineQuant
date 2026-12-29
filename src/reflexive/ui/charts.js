@@ -340,8 +340,9 @@ export function spark({ path, ahead }, revealed) {
 }
 
 /** One number per order of the list: a block of columns per strategy, a row per lookback, and staying out at the end.
- *  `both`: numbers below zero have a colour of their own. `full`: from this size on a number has the full colour, so windows can be compared. */
-export function board(orders, values, { marked, both = false, full, format }) {
+ *  `both`: numbers below zero have a colour of their own. `full`: from this size on a number has the full colour, so windows can be compared.
+ *  `columns`: what to write over a column of one size. */
+export function board(orders, values, { marked, both = false, full, format, columns = String }) {
   const strategies = [...new Set(orders.map(({ strategy }) => strategy))].filter((name) => name !== "flat");
   const [lookbacks, sizes] = ["lookback", "size"].map((word) => [...new Set(orders.filter((o) => o.strategy !== "flat").map((o) => o[word]))]);
   const cell = (k, props) => {
@@ -361,7 +362,7 @@ export function board(orders, values, { marked, both = false, full, format }) {
     h("colgroup", null, h("col")), ...strategies.map(() => h("colgroup", { span: sizes.length })), h("colgroup", null, h("col")),
     h("thead", null,
       h("tr", null, h("td"), strategies.map((name) => h("th", { scope: "colgroup", colspan: sizes.length }, name)), h("th", { scope: "col", rowspan: 2 }, "stay out")),
-      h("tr", null, h("th", { scope: "col" }, "lookback"), strategies.flatMap(() => sizes.map((size) => h("th", { scope: "col" }, String(size)))))),
+      h("tr", null, h("th", { scope: "col" }, "lookback"), strategies.flatMap(() => sizes.map((size) => h("th", { scope: "col" }, columns(size)))))),
     h("tbody", null, lookbacks.map((lookback, row) => h("tr", null,
       h("th", { scope: "row" }, String(lookback)),
       strategies.flatMap((name) => sizes.map((size) => cell(find(name, lookback, size)))),

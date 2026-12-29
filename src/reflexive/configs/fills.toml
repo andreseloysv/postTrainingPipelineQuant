@@ -1,0 +1,36 @@
+name = "Qwen3 0.6B, with real orders"
+says = "Exams charge for the price that an order of one's own moves, and no replay knows that cost. One real order per window teaches it, and the list holds 1,201 orders."
+backend = "mlx"
+seed = 12
+steps = 360
+
+[market]
+futures = 64
+# Large orders: a full position is 36% of what trades in a bar, 1.5% of what trades in a day of 24 bars.
+impact = 0.6
+# A fill lands a fifth of a bar's volatility beside the expected price.
+fill_noise = 0.2
+
+[harness]
+max_turns = 2
+
+[rl]
+learn_from = "orders"
+size_step = 0.01
+learn_gap = true
+tasks = 18
+lr = 3e-4
+ramp = 10
+settle = 0.3333
+relative = true
+kl_weight = 0.25
+cover = 0.75
+average = 0.9
+
+[warmup]
+demos = 256
+
+[eval]
+every = 40
+tasks = 384
+futures = 16

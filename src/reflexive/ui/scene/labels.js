@@ -1,5 +1,5 @@
 import { h, lines, percent, say, signed, whole } from "../dom.js";
-import { stationName } from "../state.js";
+import { graded, stationName } from "../state.js";
 
 /** Names over the stations of the loop, each with a short note on what is happening there. */
 export class Labels {
@@ -30,7 +30,7 @@ export class Labels {
     const text = {
       market: market && (market.calendar ? `${market.calendar.symbol}, one year` : market.efficiency > 0.005 ? `${percent(market.efficiency)} harvested` : "untouched"),
       tasks: tasks && `${run.config.rl.tasks} windows`,
-      answers: run?.orders ? (episodes ? `${run.orders.length} per window` : tasks && "grading") : episodes ? `${percent(finished)} finished` : tasks && "writing",
+      answers: run?.orders ? (episodes ? `${whole(graded(run))} per window` : tasks && "grading") : episodes ? `${percent(finished)} finished` : tasks && "writing",
       model: run && run.model.replace(/-4bit$/, ""),
       gate: gate ? `${gate.checks.filter((c) => c.passed).length} of ${gate.checks.length} passed` : run && "no exam yet",
       league: run && (league.length ? `${league.length} promoted` : "no champion yet"),

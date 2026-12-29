@@ -32,16 +32,17 @@ class Verdict:
     research: float = 0.0
 
 
+def weigh(total: np.ndarray, squares: np.ndarray, bars: int, risk_aversion: float) -> np.ndarray:
+    """The utility from the sums of `x` and `x^2`. Averages of these sums over futures give its average."""
+    return (total - 0.5 * risk_aversion * squares) / np.sqrt(bars)
+
+
 def utility(x: np.ndarray, risk_aversion: float) -> np.ndarray:
-    return (x.sum(axis=-1) - 0.5 * risk_aversion * (x**2).sum(axis=-1)) / np.sqrt(x.shape[-1])
+    return weigh(x.sum(axis=-1), (x**2).sum(axis=-1), x.shape[-1], risk_aversion)
 
 
-def score(
-    held: np.ndarray, futures: np.ndarray, sigma: np.ndarray, costs: Costs, risk_aversion: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Reward per window [...] and net result per bar [..., K, H] of positions held on K futures."""
-    x = pnl(held, futures, sigma, costs)
-    return np.clip(utility(x, risk_aversion).mean(axis=-1), -_LIMIT, _LIMIT), x
+def bounded(reward: np.ndarray) -> np.ndarray:
+    return np.clip(reward, -_LIMIT, _LIMIT)
 
 
 def verify(
@@ -58,11 +59,11 @@ def verify(
     past = np.repeat(history[None], k, axis=0)
     sigma = reference_vol(past)
     held = size * positions(strategy, lookback, past, futures)
-    reward, x = score(held, futures, sigma, costs, risk_aversion)
+    x = pnl(held, futures, sigma, costs)
     gross = (held * futures / sigma[:, None]).sum(axis=-1).mean()
     root = np.sqrt(futures.shape[-1])
     return Verdict(
-        reward=float(reward),
+        reward=float(bounded(utility(x, risk_aversion).mean())),
         bars=x.mean(axis=0),
         gross=float(gross / root),
         cost=float((gross - x.sum(axis=-1).mean()) / root),

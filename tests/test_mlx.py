@@ -13,7 +13,7 @@ from reflexive.policy import guard  # noqa: E402
 from reflexive.policy.base import Datum, Loss  # noqa: E402
 from reflexive.policy.mlx_policy import MLXPolicy, _Prompts, token_loss  # noqa: E402
 from reflexive.rl.grpo import ppo_token_loss  # noqa: E402
-from reflexive.rl.orders import GRID, lesson  # noqa: E402
+from reflexive.rl.orders import BOARD, lesson  # noqa: E402
 from reflexive.rl.tree import Aim, lesson_loss  # noqa: E402
 
 pytestmark = pytest.mark.gpu
@@ -103,7 +103,7 @@ def test_sharing_the_prompt_gives_the_same_probabilities_as_reading_it_in_full(e
 def test_reading_all_orders_at_once_equals_reading_every_order_alone(exact):
     rng, aim = np.random.default_rng(3), Aim(0.1, 0.3)
     task = ArenaForge(Config(), MarketParams()).train(3, 1)[0]
-    one = lesson(exact, task, rng.normal(0, 0.2, len(GRID)), rng)
+    one = lesson(exact, task, BOARD, rng.normal(0, 0.2, len(BOARD)), rng)
     tree, rows = one.tree, {}
     for leaf in set(range(len(tree))) - set(tree.parent[1:]):
         path = [leaf]

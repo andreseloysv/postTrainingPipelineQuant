@@ -20,6 +20,11 @@ class Market:
     decay: float = 0.22  # how much of a harvested edge disappears when a policy is promoted
     trap_gain: float = 0.22  # and how many of its setups turn into traps
     recovery: float = 0.3  # how fast an edge nobody trades comes back
+    # What is true at the exchange of the arena and missing in the replay that grades the training windows: what orders
+    # of one's own do to the price (see `Costs.impact`), and how far a fill lands from the expected price, both in units
+    # of one bar's volatility. Exams are traded with the impact.
+    impact: float = 0.0
+    fill_noise: float = 0.0
     # Only for source = "real":
     symbols: tuple[str, ...] = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT")
     start: str = "2022-01-01"
@@ -63,6 +68,11 @@ class RL:
     # windows of the current market. A harder market pays less. With a fixed charge being undecided gets cheaper
     # and cheaper in comparison, and an undecided policy earns most by staying out.
     relative: bool = False
+    # The sizes that demonstrations use and the list of orders holds: every multiple of this step up to 1.0.
+    # 0.25 makes a list of 49 orders, 0.05 one of 241 and 0.01 one of 1,201.
+    size_step: float = 0.25
+    # Only for "orders": place one real order per window and learn from it what the replay gets wrong; see rl/gap.py
+    learn_gap: bool = False
     clip_low: float = 0.8
     clip_high: float = 1.28  # DAPO: more room upwards keeps rare good answers alive
     epochs: int = 1
@@ -122,6 +132,13 @@ class Config:
             raise ValueError(f"unknown learn_from {self.rl.learn_from!r}; use answers or orders")
         if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover) <= 0:
             raise ValueError("learning from every order needs kl_weight and cover above 0")
+        steps = 1 / self.rl.size_step if self.rl.size_step > 0 else 0
+        if round(steps) not in (4, 20, 100) or abs(steps - round(steps)) > 1e-9:
+            raise ValueError("size_step must be 0.25, 0.05 or 0.01")
+        if self.rl.learn_gap and self.rl.learn_from != "orders":
+            raise ValueError("learning the gap corrects the grades of a whole list, it needs learn_from = orders")
+        if self.market.source == "real" and (self.rl.learn_gap or self.market.impact or self.market.fill_noise):
+            raise ValueError("recorded prices hold no orders of your own: impact, fill_noise and learn_gap need the arena")
         if self.rl.relative and self.rl.learn_from != "orders":
             raise ValueError("charges relative to the market need learn_from = orders")
         if self.rl.learn_from == "orders" and self.backend == "tinker":

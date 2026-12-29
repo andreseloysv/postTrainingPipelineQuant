@@ -16,6 +16,7 @@ export const empty = () => ({
   texts: new Map(), // "task-sample" -> live text
   episodes: null,
   orders: null, // where a run learns from every order: the windows of this step with all rewards and probabilities
+  fills: null, // the last real orders, and what they have shown about the replay so far
   finished: null, // share of this step's answers that ended in an order
   train: [],
   gates: [],
@@ -66,6 +67,9 @@ export function apply(state, event) {
       state.episodes = event.windows.map((window) => likeliest(window, state.run.orders));
       state.finished = event.windows.reduce((sum, { finished }) => sum + finished, 0) / event.windows.length;
       break;
+    case "fills":
+      state.fills = event;
+      break;
     case "train":
       state.train.push(event);
       break;
@@ -93,15 +97,30 @@ export function apply(state, event) {
 
 /** The orders that the policy would place most often in a window, in the shape of answers. `mean` is what it would
  *  earn there on average, and an order is worth learning when it earns more than that. */
-function likeliest({ rewards, policy }, orders, n = 8) {
-  const mean = rewards.reduce((sum, reward, k) => sum + reward * policy[k], 0);
+function likeliest({ rewards, policy, mean = average(rewards, policy) }, orders, n = 8) {
   const top = orders.map((_, k) => k).sort((a, b) => policy[b] - policy[a]).slice(0, n);
   return { mean, samples: top.map((k) => ({ order: orders[k], reward: rewards[k], advantage: rewards[k] - mean })) };
 }
 
+const average = (rewards, policy) => rewards.reduce((sum, reward, k) => sum + reward * policy[k], 0);
+
+/** How many orders the verifier grades. The page draws 49 of them, or as many ranges of sizes where the list is longer. */
+export const graded = (run) => run.graded ?? run.orders.length;
+
+/** What stands out in a window: the best order and the one the policy would place in an exam, each with its reward and
+ *  its cell on the board. And what the policy would earn there on average. */
+export function standouts(window, run) {
+  const { rewards, policy, best, own, mean = average(rewards, policy) } = window;
+  const cell = ({ strategy, lookback, size }) =>
+    run.orders.findIndex((o) => o.strategy === strategy && (strategy === "flat" || (o.lookback === lookback && size <= o.size)));
+  const at = (k) => ({ order: run.orders[k], reward: rewards[k] });
+  const [top, placing] = own ? [best, own] : [at(rewards.indexOf(Math.max(...rewards))), at(placed(policy, run))];
+  return { mean, best: { ...top, cell: cell(top.order) }, own: { ...placing, cell: cell(placing.order) } };
+}
+
 /** What the policy places in an exam: it writes the likeliest strategy, then the likeliest lookback, then the size.
  *  A language model writes numbers digit by digit, so it first settles whether the size is a full one. */
-export function placed(policy, { orders, language_model }) {
+function placed(policy, { orders, language_model }) {
   const words = [(o) => o.strategy, (o) => o.lookback, language_model && ((o) => o.size === 1), (o) => o.size];
   let left = orders.map((_, k) => k);
   for (const word of words.filter(Boolean)) {

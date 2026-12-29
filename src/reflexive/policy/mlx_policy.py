@@ -50,6 +50,11 @@ class MLXPolicy(Chat):
         self._end = self._tokenizer.eos_token_id
         self._grads = None
 
+    def encode_all(self, texts: Sequence[str], context: list[int]) -> list[list[int]]:
+        """The tokenizer inside the wrapper reads a whole list, several times as fast."""
+        words = self._tokenizer._tokenizer(list(texts), add_special_tokens=False)["input_ids"]
+        return [[*tokens, self._end] for tokens in words]
+
     # sampling -------------------------------------------------------------------------------
 
     def sample(

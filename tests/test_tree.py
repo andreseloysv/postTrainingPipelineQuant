@@ -7,10 +7,10 @@ from reflexive.config import Config
 from reflexive.env.harness import Episode
 from reflexive.env.reward import FAILURE
 from reflexive.env.tasks import ArenaForge
-from reflexive.evals.evaluate import order_rewards
+from reflexive.evals.evaluate import grade
 from reflexive.market.arena import MarketParams
 from reflexive.policy.linear import LinearPolicy
-from reflexive.rl.orders import GRID, PRIOR, lesson, summary
+from reflexive.rl.orders import BOARD, lesson, summary
 from reflexive.rl.rollout import judge, observe
 from reflexive.rl.tree import Aim, Choice, Lesson, Tree, choice_loss, lesson_loss, targets
 from reflexive.rl.warmup import call_text
@@ -25,7 +25,7 @@ def tasks():
 
 @pytest.fixture(scope="module")
 def rewards(tasks):
-    return order_rewards(tasks, GRID, Config()).T
+    return grade(tasks, BOARD.orders, Config()).rewards.T
 
 
 def small_tree(rng):
@@ -104,12 +104,12 @@ def test_the_table_of_rewards_is_what_the_harness_would_pay(tasks, rewards):
     config = Config()
     for i, task in enumerate(tasks):
         for k in (0, 17, 47, 48):
-            order = GRID[k]
+            order = BOARD.orders[k]
             for is_done, expected in ((True, rewards[i, k]), (False, FAILURE)):
                 episode = Episode(task, 0, 1)
                 episode.receive(call_text("order", order.strategy, order.lookback, order.size, is_done), None, None)
                 assert judge(episode, config).reward == pytest.approx(expected)
-    assert PRIOR.sum() == pytest.approx(1)
+    assert BOARD.prior.sum() == pytest.approx(1)
 
 
 def test_the_fast_policy_computes_what_it_would_sample(tasks, rewards):
@@ -117,7 +117,7 @@ def test_the_fast_policy_computes_what_it_would_sample(tasks, rewards):
     policy._w = {head: rng.normal(0, 0.5, w.shape) for head, w in policy._w.items()}
     context = policy.start("", "", observe(Episode(tasks[0], 0, 1)))
     _, strategy, lookback, size, is_done = policy._probs(policy._w, context)
-    _, ((logp, *finish),) = policy.learn([lesson(policy, tasks[0], rewards[0], rng)], AIM)
+    _, ((logp, *finish),) = policy.learn([lesson(policy, tasks[0], BOARD, rewards[0], rng)], AIM)
     trades = np.einsum("i,j,k->ijk", strategy[:3], lookback, size).ravel()
     np.testing.assert_allclose(np.exp(logp), [*trades, strategy[3]])
     assert [np.exp(choice[0]) for choice in finish] == pytest.approx([is_done[1]] * 2)
@@ -125,12 +125,12 @@ def test_the_fast_policy_computes_what_it_would_sample(tasks, rewards):
 
 def test_the_fast_policy_finds_the_best_order_of_one_window(tasks, rewards):
     policy, rng = LinearPolicy(0), np.random.default_rng(0)
-    row = np.where(np.arange(len(GRID)) == 21, 0.6, -0.4)
+    row = np.where(np.arange(len(BOARD)) == 21, 0.6, -0.4)
     context = policy.start("", "", observe(Episode(tasks[0], 0, 1)))
     for _ in range(200):
-        metrics, ((*seen,),) = policy.learn([lesson(policy, tasks[0], row, rng)], AIM)
+        metrics, ((*seen,),) = policy.learn([lesson(policy, tasks[0], BOARD, row, rng)], AIM)
         policy.optim_step(0.1, 1.0)
-    now = summary(seen, row)
+    now = summary(seen, BOARD, row)
     assert np.exp(seen[0]).argmax() == 21
     assert now["finished"] > 0.95
     assert metrics["format"] < 0.05, "it no longer calls backtests, which are not on the list"

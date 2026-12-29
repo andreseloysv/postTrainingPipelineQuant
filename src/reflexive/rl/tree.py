@@ -50,16 +50,18 @@ class Tree:
         """`spelled` are replies whose format is trained as well, each with the tokens that count as format.
         Spelling out all replies would make the tree several times larger and teach the same thing."""
         self.choices = choices
-        self._nodes, self._next = [(-1, -1, 0)], [{}]  # token, parent, depth; and the children by token
+        replies = [*(reply for choice in choices for reply in choice.replies), *(reply for reply, _ in spelled)]
+        self.tokens, self.parent, self.depth, nodes = _grow(replies)
+        rows = iter(nodes)  # per reply: the context and then the node of every token
         self.splits: list[Split] = []
         self.routes: list[list[list[tuple[int, int]]]] = []
         for choice in choices:
-            self._add_choice(choice)
+            self._add_choice(choice, np.array([next(rows) for _ in choice.replies]))
         decided = {split.node for split in self.splits}
         formats = {
-            (node, token)
-            for reply, counts in spelled
-            for node, token, mine in zip(self._path(reply), reply, counts, strict=True)
+            (int(node), token)
+            for (reply, counts), path in zip(spelled, rows, strict=True)
+            for node, token, mine in zip(path, reply, counts, strict=False)
             if mine and node not in decided
         }
         self.formats = sorted(formats)
@@ -68,49 +70,35 @@ class Tree:
     def __len__(self) -> int:
         return len(self.tokens)
 
-    def _path(self, reply: Sequence[int]) -> list[int]:
-        """The node before each token of a reply, which is added where it is new."""
-        node, path = 0, []
-        for token in reply:
-            path.append(node)
-            if token not in self._next[node]:
-                self._next[node][token] = len(self._nodes)
-                self._nodes.append((token, node, self._nodes[node][2] + 1))
-                self._next.append({})
-            node = self._next[node][token]
-        return path
-
-    def _add_choice(self, choice: Choice) -> None:
-        steps = [list(zip(self._path(reply), reply, strict=True)) for reply in choice.replies]
-        options: dict[int, dict[int, float]] = {}
-        for path, prior in zip(steps, choice.prior, strict=True):
-            for node, token in path:
-                tokens = options.setdefault(node, {})
-                tokens[token] = tokens.get(token, 0.0) + prior
-        number = {}
-        for node, tokens in options.items():
-            if len(tokens) > 1:
-                number[node] = len(self.splits)
-                self.splits.append(Split(node, list(tokens), sum(tokens.values()) / sum(choice.prior)))
+    def _add_choice(self, choice: Choice, nodes: np.ndarray) -> None:
+        """A node where the replies of this choice go on in different ways is a decision."""
+        used, prior = np.zeros(len(self), bool), np.asarray(choice.prior, float)
+        used[nodes[nodes > 0]] = True
+        ways = np.bincount(self.parent[used], minlength=len(self))
+        option = np.full(len(self), -1)  # of the nodes that follow a decision: which of its options they are
+        number = np.full(len(self), -1)
+        visits = np.bincount(nodes[:, 1:].ravel().clip(0), np.repeat(prior, nodes.shape[1] - 1), len(self))
+        for node in np.flatnonzero(ways > 1):
+            after = np.flatnonzero(used & (self.parent == node))
+            option[after], number[after] = np.arange(len(after)), len(self.splits)
+            self.splits.append(Split(int(node), self.tokens[after].tolist(), visits[after].sum() / prior.sum()))
+        decided = (nodes > 0) & (option[nodes] >= 0)
         self.routes.append(
-            [[(number[n], self.splits[number[n]].options.index(t)) for n, t in path if n in number] for path in steps]
+            [list(zip(number[row[at]].tolist(), option[row[at]].tolist())) for row, at in zip(nodes, decided)]
         )
 
     def _prune(self) -> None:
         """Keeps what is needed to predict something. The last token of a reply is predicted but never read."""
-        needed = np.zeros(len(self._nodes), bool)
+        needed = np.zeros(len(self), bool)
         for node in {0, *(split.node for split in self.splits), *(node for node, _ in self.formats)}:
             while node >= 0 and not needed[node]:
                 needed[node] = True
-                node = self._nodes[node][1]
-        kept = np.flatnonzero(needed)
-        new = {int(old): i for i, old in enumerate(kept)}
-        self.tokens = np.array([self._nodes[i][0] for i in kept])
-        self.parent = np.array([new.get(self._nodes[i][1], -1) for i in kept])
-        self.depth = np.array([self._nodes[i][2] for i in kept])
-        self.splits = [Split(new[s.node], s.options, s.weight) for s in self.splits]
-        self.formats = [(new[node], token) for node, token in self.formats]
-        del self._nodes, self._next
+                node = self.parent[node]
+        new = np.cumsum(needed) - 1
+        self.parent = np.where(self.parent[needed] < 0, -1, new[self.parent[needed]])
+        self.tokens, self.depth = self.tokens[needed], self.depth[needed]
+        self.splits = [Split(int(new[s.node]), s.options, s.weight) for s in self.splits]
+        self.formats = [(int(new[node]), token) for node, token in self.formats]
 
     def sees(self) -> np.ndarray:
         """[nodes, nodes]: every node sees itself and what leads to it, never another branch."""
@@ -118,6 +106,29 @@ class Tree:
         for node in range(1, len(self)):  # parents come first
             seen[node] |= seen[self.parent[node]]
         return seen
+
+
+def _grow(replies: Sequence[Sequence[int]]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """One node for every beginning that a reply has, numbered in the order in which they come up. Returns the token,
+    the parent and the depth of every node, and per reply its nodes from the context on, filled up with zeros."""
+    longest = max(map(len, replies))
+    words = np.array([[*reply, *[-1] * (longest - len(reply))] for reply in replies])
+    nodes = np.zeros((len(words), longest + 1), int)
+    many, count = words.max() + 1, 1
+    for place in range(longest):
+        going = np.flatnonzero(words[:, place] >= 0)
+        same = np.unique(nodes[going, place] * many + words[going, place], return_inverse=True)[1]
+        nodes[going, place + 1] = count + same
+        count += same.max() + 1
+    first = np.unique(nodes[:, 1:], return_index=True)
+    order = np.argsort(first[1][first[0] > 0])
+    rank = np.zeros(count, int)
+    rank[1 + order] = 1 + np.arange(count - 1)
+    nodes = rank[nodes]
+    tokens, parent, depth = np.full((3, count), -1)
+    tokens[nodes[:, 1:]], parent[nodes[:, 1:]], depth[nodes[:, 1:]] = words, nodes[:, :-1], np.arange(1, longest + 1)
+    tokens[0], parent[0], depth[0] = -1, -1, 0
+    return tokens, parent, depth, nodes
 
 
 @dataclass(frozen=True)

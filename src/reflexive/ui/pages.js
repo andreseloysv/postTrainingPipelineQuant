@@ -1,6 +1,6 @@
 import { BarChart, board, DotPlot, LineChart, legend, matrix, spark } from "./charts.js";
 import { h, mean, minus, orderText, part, percent, plain, say, signed, svg, table, whole } from "./dom.js";
-import { captured, caution, era, placed, rivals } from "./state.js";
+import { captured, caution, era, graded, rivals, standouts } from "./state.js";
 
 export const STATIONS = [
   ["overview", "Overview"],
@@ -303,15 +303,18 @@ const views = {
     const chances = part({ class: "scroll" });
     const pull = part();
     const windows = part({ class: "scroll" });
+    const [earned, wanted] = [h("span"), h("span")];
+    const gap = missingCosts();
     return {
       title: "Orders",
-      lead: ({ run }) => `The verifier trades all ${run.orders.length} orders of a list on the hidden future of every window. The model says how likely it is to place each one and learns from the whole table. It writes nothing until the next exam.`,
+      lead: ({ run }) => `The verifier trades all ${whole(graded(run))} orders of a list on the hidden future of every window. The model says how likely it is to place each one and learns from the whole table. It writes nothing until the next exam.`,
       missing: ({ tasks }) => !tasks && "The first orders are graded when training starts.",
       body: [
         h("section", { class: "main" }, heading,
-          h("h4", null, "What each order would have earned", h("span", null, "the best one is outlined")), rewards.node,
-          h("h4", null, "How likely the model is to place it", h("span", null, "outlined: what it would place in an exam")), chances.node),
+          h("h4", null, "What each order would have earned", earned), rewards.node,
+          h("h4", null, "How likely the model is to place it", wanted), chances.node),
         section("side", "What it learns from this window", pull.node),
+        ...gap.nodes,
         section(null, "The windows of this step", windows.node),
       ],
       update(state) {
@@ -319,10 +322,15 @@ const views = {
         const i = Math.min(ctx.picked.task, tasks.length - 1);
         const window = orders?.windows[i];
         const revealed = Boolean(orders);
-        const best = window && window.rewards.indexOf(Math.max(...window.rewards));
+        const { best, own } = window ? standouts(window, run) : {};
+        const each = graded(run) / run.orders.length > 2 && Math.round(graded(run) / run.orders.length);
+        earned.textContent = each ? `every cell holds ${each} sizes and shows the best, the best order is outlined` : "the best one is outlined";
+        wanted.textContent = each ? "all sizes of a cell together, outlined: what it would place in an exam" : "outlined: what it would place in an exam";
         heading.textContent = `Window ${i + 1}${revealed && tasks[i].regime ? `, ${windowName(tasks[i], i, true)}` : ""}`;
-        rewards.show([window, run], () => board(run.orders, window?.rewards, { marked: best, both: true, full: 0.4, format: signed }));
-        chances.show([window, run], () => board(run.orders, window?.policy, { marked: window && placed(window.policy, run), full: 0.25, format: percent }));
+        const columns = each ? (size) => `to ${size}` : String;
+        rewards.show([window, run], () => board(run.orders, window?.rewards, { marked: best?.cell, both: true, full: 0.4, format: signed, columns }));
+        chances.show([window, run], () => board(run.orders, window?.policy, { marked: own?.cell, full: 0.25, format: percent, columns }));
+        gap.update(state);
         pull.show([window, run], () => (window ? pulled(window, orders.aim, run) : quiet("The orders are graded in a moment.")));
         windows.show([orders, tasks, i], () => table(
           ["Window", "Best order", "It would place", "Best earns", "Its order earns", "On average", "Finishes"],
@@ -330,13 +338,13 @@ const views = {
             const one = orders?.windows[k];
             const name = windowName(task, k, revealed);
             if (!one) return { pick: () => ctx.pick({ task: k }), selected: k === i, cells: [name, "", "", "", "", "", ""] };
-            const [top, own] = [one.rewards.indexOf(Math.max(...one.rewards)), placed(one.policy, run)];
+            const { best, own, mean } = standouts(one, run);
             return {
               pick: () => ctx.pick({ task: k }),
               selected: k === i,
               cells: [
-                name, orderText(run.orders[top]), orderText(run.orders[own]), signed(one.rewards[top]), signed(one.rewards[own]),
-                signed(one.rewards.reduce((sum, r, o) => sum + r * one.policy[o], 0), 3), percent(one.finished),
+                name, orderText(best.order), orderText(own.order), signed(best.reward), signed(own.reward),
+                signed(mean, 3), percent(one.finished),
               ],
             };
           }), 3));
@@ -587,8 +595,44 @@ function judged({ episodes, run }, i, j, ctx) {
   ];
 }
 
+/** What a replay cannot know, because the market it replays never saw the order: per strategy the cost that real orders
+ *  have shown so far, by size, next to the true one. And the real orders themselves. */
+function missingCosts() {
+  const charts = ["momentum", "reversion", "breakout"].map((name) => {
+    const chart = new LineChart({ height: 200, label: `Cost of ${name} that the replay misses`, format: plain, x: "Size", says: (at) => `size ${at / 100}`, names: 64, stepped: false });
+    return { chart, node: section("third", name, chart.node) };
+  });
+  const [summary, title, placed] = [quiet(), h("h3"), part({ class: "scroll" })];
+  const nodes = [section(null, "What real orders have shown", summary), ...charts.map(({ node }) => node), section(null, null, title, placed.node)];
+  return {
+    nodes,
+    update({ fills, run }) {
+      const learns = run.config.rl.learn_gap;
+      nodes.forEach((node, k) => { node.hidden = !learns || (k > 0 && !fills); });
+      if (!learns) return;
+      say(summary, fills
+        ? `The market in a replay never saw the order, so a replay cannot know what the order itself does to the price. That is why one order per window is really placed, ${whole(fills.placed)} so far. The same order is then replayed on the prices that came, and the difference teaches a small regression the cost that is missing. All grades above are corrected by it. The charts show this cost for sizes from 0 to 100% of the risk budget.`
+        : "The first real orders are placed after this step.");
+      if (!fills) return;
+      const sizes = run.orders.filter((o) => o.strategy === "momentum" && o.lookback === run.orders[0].lookback).map((o) => 100 * o.size);
+      const line = (row) => [[0, 0], ...row.map((cost, k) => [sizes[k], cost])];
+      const top = Math.max(...fills.missing.flat(), ...fills.learned.flat());
+      charts.forEach(({ chart }, k) => chart.update({
+        series: [{ name: "learned", color: LEARNING, points: line(fills.learned[k]) }],
+        references: [{ name: "real", points: line(fills.missing[k]) }],
+        cover: [0, top],
+        range: [0, 100],
+      }));
+      title.textContent = `The real orders of step ${fills.step}`;
+      placed.show([fills], () => table(
+        ["Window", "Order", "The replay says", "Really earned", "Missing in the replay"],
+        fills.windows.map(({ order, promised, real }, k) => [`Window ${k + 1}`, orderText(order), signed(promised), signed(real), signed(promised - real, 3)]), 2));
+    },
+  };
+}
+
 /** Per strategy: how likely it is now, and the two best policies for this window alone that it is pulled towards. */
-function pulled({ rewards, policy }, { charge, cover }, { orders, strategies, config }) {
+function pulled({ rewards, policy, pays, stays }, { charge, cover }, { orders, strategies, config }) {
   const of = (name) => orders.map((_, k) => k).filter((k) => orders[k].strategy === name);
   const prior = orders.map(({ strategy }) => 1 / strategies.length / of(strategy).length);
   const best = (price) => {
@@ -596,11 +640,11 @@ function pulled({ rewards, policy }, { charge, cover }, { orders, strategies, co
     const all = weight.reduce((a, b) => a + b);
     return weight.map((w) => w / all);
   };
-  const share = (all, name) => percent(of(name).reduce((sum, k) => sum + all[k], 0));
-  const [pays, right] = [best(charge), best(cover)];
+  const share = (all) => strategies.map((name) => of(name).reduce((sum, k) => sum + all[k], 0));
+  const columns = [share(policy), pays ?? share(best(charge)), stays ?? share(best(cover))];
   return [
-    table(["Strategy", "The model", "Pays here", "Stays in play"], strategies.map((name) => [
-      name === "flat" ? "flat, stay out" : name, share(policy, name), share(pays, name), share(right, name),
+    table(["Strategy", "The model", "Pays here", "Stays in play"], strategies.map((name, k) => [
+      name === "flat" ? "flat, stay out" : name, ...columns.map((column) => percent(column[k])),
     ])),
     quiet("The model is pulled towards both columns on the right, half and half. “Pays here” asks what would earn most. “Stays in play” is more patient: it keeps every strategy that was right in some window, so that none is lost before the model has learned when to use it."),
     quiet(`An order without is_done fails with −1, and the model has to find that out as well. Leaving the undecided start costs ${plain(charge)} per nat in the first column and ${plain(cover)} in the second.${config.rl.relative ? " Both prices follow what the best orders earn in this market, so a harder market does not make the model give up." : ""}`),

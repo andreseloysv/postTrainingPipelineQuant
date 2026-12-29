@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -10,7 +11,7 @@ import numpy as np
 
 from reflexive.config import Config
 from reflexive.market.arena import NOISE, REGIMES, MarketParams, simulate
-from reflexive.market.execution import STRATEGIES, Costs, pnl, positions, reference_vol
+from reflexive.market.execution import STRATEGIES, Costs, net_result, pnl, positions, reference_vol, traded
 from reflexive.market.features import cutoffs, in_words, snapshot
 
 _TEST_BARS = 72
@@ -24,7 +25,7 @@ class Task:
     futures: np.ndarray  # [K, H] log returns after it; for the verifier only
     snapshot: np.ndarray  # [F] what the prompt shows
     words: tuple[str, ...]  # the same in words, compared with training windows
-    costs: Costs
+    costs: Costs  # what an order pays here. In training only what a replay knows, in exams everything
     compacted: bool = False
     regime: int | None = None  # known in the arena, unknown in a real market
     trap: bool = False
@@ -35,7 +36,7 @@ class Task:
         """In-sample result over the last 72 visible bars. Says what worked, not what will."""
         past, recent = self.history[None, :-_TEST_BARS], self.history[None, -_TEST_BARS:]
         held = positions(strategy, lookback, past, recent)
-        x = pnl(held, recent, reference_vol(past), self.costs)[0]
+        x = pnl(held, recent, reference_vol(past), self.costs.replayed())[0]
         t = x.sum() / (x.std() * np.sqrt(len(x)) + 1e-9) if x.any() else 0.0
         return f"backtest {STRATEGIES[strategy]} {lookback}: score {t:+.1f}, hit rate {(x > 0).mean():.2f}"
 
@@ -60,7 +61,7 @@ class ArenaForge:
 
     def __init__(self, config: Config, params: MarketParams):
         self.config, self.params = config, params
-        self.costs = Costs(config.market.fee_bps, config.market.slip_vol)
+        self.costs = Costs(config.market.fee_bps, config.market.slip_vol, config.market.impact)
         typical = simulate(params, self._stream(3), CALIBRATION)
         self._borders = cutoffs(snapshot(typical.history, typical.volume))
 
@@ -76,13 +77,23 @@ class ArenaForge:
         # One window per regime when possible: fewer lucky batches, steadier gradients.
         regimes = np.concatenate([rng.permutation(len(REGIMES)) for _ in range(-(-n // len(REGIMES)))])[:n]
         lost_rule = rng.random(n) < self.config.harness.compacted_rate
-        return self._tasks(rng, regimes, self.config.market.futures, lost_rule, f"g{self.generation}-s{step}")
+        name, futures = f"g{self.generation}-s{step}", self.config.market.futures
+        return self._tasks(rng, regimes, futures, lost_rule, name, self.costs.replayed())
 
     def held_out(self, n: int) -> list[Task]:
-        regimes = np.arange(n) % len(REGIMES)
-        return self._tasks(
-            self._stream(2), regimes, self.config.eval.futures, np.zeros(n, bool), f"g{self.generation}-held"
-        )
+        regimes, name = np.arange(n) % len(REGIMES), f"g{self.generation}-held"
+        return self._tasks(self._stream(2), regimes, self.config.eval.futures, np.zeros(n, bool), name, self.costs)
+
+    def place(self, tasks: Sequence[Task], orders: Sequence, rng: np.random.Generator) -> np.ndarray:
+        """Net result of one order per window that is really traded: on the prices that came, with all costs, and with
+        fills that land a little beside the expected price. With real money this is the report of the exchange."""
+        earned = []
+        for task, order in zip(tasks, orders, strict=True):
+            past, came = task.history[None], task.futures[:1]
+            held = order.size * positions(order.strategy, order.lookback, past, came)
+            beside = self.config.market.fill_noise * rng.standard_normal(held.shape) * traded(held)
+            earned.append(net_result(pnl(held, came, reference_vol(past), self.costs) + beside)[0])
+        return np.array(earned)
 
     def exam(self, held_out: list[Task]) -> list[str]:
         """The windows as the policy sees them. Other futures for them do not make a new exam."""
@@ -91,7 +102,7 @@ class ArenaForge:
     def calendar(self) -> None:
         return None
 
-    def _tasks(self, rng, regimes, futures, lost_rule, prefix) -> list[Task]:
+    def _tasks(self, rng, regimes, futures, lost_rule, prefix, costs) -> list[Task]:
         ep = simulate(self.params, rng, len(regimes), futures, regimes)
         seen = snapshot(ep.history, ep.volume)
         words = in_words(seen, self._borders)
@@ -102,7 +113,7 @@ class ArenaForge:
                 futures=ep.future[i],
                 snapshot=seen[i],
                 words=words[i],
-                costs=self.costs,
+                costs=costs,
                 compacted=bool(lost_rule[i]),
                 regime=int(ep.regime[i]),
                 trap=bool(ep.trap[i]) and ep.regime[i] != NOISE,

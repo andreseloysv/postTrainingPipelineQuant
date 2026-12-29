@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 import numpy as np
 
 from reflexive.config import Config
 from reflexive.env.harness import Episode, Order
-from reflexive.env.reward import score
+from reflexive.env.reward import bounded, weigh
 from reflexive.env.tasks import Task
 from reflexive.evals.stats import per_moment, sharpe
 from reflexive.market.arena import REGIMES
-from reflexive.market.execution import STRATEGIES, positions, reference_vol
+from reflexive.market.execution import STRATEGIES, Costs, pnl, positions, reference_vol, traded
 from reflexive.policy.base import Policy
-from reflexive.rl.orders import GRID
+from reflexive.rl.orders import OrderList
 from reflexive.rl.rollout import judge, run_episodes
 
 
@@ -91,19 +92,48 @@ def placebo(episodes: list[Episode], seed: int = 0, draws: int = 4) -> float:
     return float(np.mean(gross) / (np.std(gross, ddof=1) / np.sqrt(len(gross))))
 
 
-def order_rewards(tasks: list[Task], orders: list[Order], config: Config) -> np.ndarray:
-    """[orders, tasks]: reward of every fixed order on every window."""
+@dataclass(frozen=True)
+class Grades:
+    """Every order of a list in every window."""
+
+    rewards: np.ndarray  # [orders, windows]
+    # [orders, windows, 2]: what the order trades in all, and the same with every trade squared, so that one large
+    # trade counts more than two small ones. In units of reward, like everything that costs something per bar.
+    trades: np.ndarray
+
+
+def grade(tasks: list[Task], orders: Sequence[Order], config: Config, costs: Costs | None = None) -> Grades:
+    """Trades every order on every window, with the costs that belong to the windows or with others.
+
+    A size scales the whole position. So what a rule earns at any size follows from a few sums over its bars, and a
+    list with a hundred sizes takes no longer than one with four.
+    """
+    costs = costs or tasks[0].costs
     futures = np.stack([task.futures for task in tasks])
     past = np.stack([task.history for task in tasks])[:, None].repeat(futures.shape[1], axis=1)
-    sigma = reference_vol(past)
-    held: dict[tuple[int, int], np.ndarray] = {}
-    rewards = np.empty((len(orders), len(tasks)))
+    sigma, bars = reference_vol(past), futures.shape[-1]
+    rules: dict[tuple[int, int], list[int]] = {}
     for i, order in enumerate(orders):
-        rule = (order.strategy, order.lookback)
-        if rule not in held:
-            held[rule] = positions(*rule, past, futures)
-        rewards[i], _ = score(order.size * held[rule], futures, sigma, tasks[0].costs, config.market.risk_aversion)
-    return rewards
+        rules.setdefault((order.strategy, order.lookback), []).append(i)
+
+    def average(x: np.ndarray) -> np.ndarray:
+        """Summed over the bars, averaged over the futures."""
+        return x.sum(axis=-1).mean(axis=-1)
+
+    rewards, trades = np.empty((len(orders), len(tasks))), np.empty((len(orders), len(tasks), 2))
+    for rule, places in rules.items():
+        size = np.array([orders[i].size for i in places])[:, None]
+        held = positions(*rule, past, futures)
+        amount, net = traded(held), pnl(held, futures, sigma, costs.replayed())
+        total, squares = size * average(net), size**2 * average(net**2)
+        if costs.impact:
+            own = costs.impact * amount**1.5  # the only cost that does not grow in step with the size
+            total = total - size**1.5 * average(own)
+            squares = squares - 2 * size**2.5 * average(net * own) + size**3 * average(own**2)
+        rewards[places] = bounded(weigh(total, squares, bars, config.market.risk_aversion))
+        trades[places, :, 0] = size * average(amount) / np.sqrt(bars)
+        trades[places, :, 1] = size**2 * average(amount**2) / np.sqrt(bars)
+    return Grades(rewards, trades)
 
 
 @dataclass(frozen=True)
@@ -115,7 +145,6 @@ class Yardsticks:
     # The best order given the hidden regime and whether it is a trap: an upper bound per window.
     # None in a real market, where nobody knows.
     best_rewards: np.ndarray | None
-    worth: float  # what the best order of a window earns on average on the separate windows, chosen with hindsight
 
     @property
     def fixed(self) -> float:
@@ -126,18 +155,18 @@ class Yardsticks:
         return float("nan") if self.best_rewards is None else float(self.best_rewards.mean())
 
 
-def yardsticks(choose_on: list[Task], score_on: list[Task], config: Config) -> Yardsticks:
-    chosen = order_rewards(choose_on, GRID, config)
+def yardsticks(choose_on: list[Task], score_on: list[Task], listed: OrderList, config: Config) -> Yardsticks:
+    """Both sets of windows are traded with the costs of the held-out ones."""
+    chosen, scored = (grade(tasks, listed.orders, config, score_on[0].costs).rewards for tasks in (choose_on, score_on))
     best_rule = int(chosen.mean(axis=1).argmax())
-    scored = order_rewards(score_on, GRID, config)
-    fixed, fixed_rewards, worth = GRID[best_rule], scored[best_rule], float(chosen.max(axis=0).mean())
+    fixed, fixed_rewards = listed.orders[best_rule], scored[best_rule]
     if any(task.regime is None for task in score_on):
-        return Yardsticks(fixed, fixed_rewards, None, worth)
+        return Yardsticks(fixed, fixed_rewards, None)
     known, asked = ([(task.regime, task.trap) for task in tasks] for tasks in (choose_on, score_on))
     best = np.zeros(len(score_on))
     for cell in set(asked):
         seen = [i for i, k in enumerate(known) if k == cell]
-        rule = int(chosen[:, seen].mean(axis=1).argmax()) if seen else len(GRID) - 1
+        rule = int(chosen[:, seen].mean(axis=1).argmax()) if seen else len(listed) - 1
         where = [i for i, k in enumerate(asked) if k == cell]
         best[where] = scored[rule, where]
-    return Yardsticks(fixed, fixed_rewards, best, worth)
+    return Yardsticks(fixed, fixed_rewards, best)

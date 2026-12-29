@@ -13,16 +13,17 @@ import numpy as np
 from reflexive.config import Config
 from reflexive.env.harness import COMPACTED, SYSTEM, Episode, Order, Turn, describe
 from reflexive.env.tasks import ArenaForge, Forge, Task
-from reflexive.evals.evaluate import Report, Yardsticks, evaluate, order_rewards, yardsticks
+from reflexive.evals.evaluate import Grades, Report, Yardsticks, evaluate, grade, yardsticks
 from reflexive.evals.gate import decide
 from reflexive.market.arena import REGIMES, MarketParams, adapt
 from reflexive.market.execution import STRATEGIES
 from reflexive.market.real import EndOfHistory, RealForge
 from reflexive.policy.base import Datum, Loss, Policy
+from reflexive.rl.gap import Gap
 from reflexive.rl.grpo import advantages, drawn, informative, luck_share, softmax
-from reflexive.rl.orders import GRID, lesson, summary
+from reflexive.rl.orders import BOARD, lesson, order_list, placed, summary
 from reflexive.rl.rollout import judge, run_episodes
-from reflexive.rl.tree import Aim
+from reflexive.rl.tree import Aim, Lesson, targets
 from reflexive.rl.warmup import demonstrations
 from reflexive.store import Store
 
@@ -38,7 +39,7 @@ def make_policy(config: Config) -> Policy:
     if config.backend == "linear":
         from reflexive.policy.linear import LinearPolicy
 
-        return LinearPolicy(config.seed)
+        return LinearPolicy(config.seed, config.rl.size_step)
     if config.backend == "mlx":
         from reflexive.policy.mlx_policy import MLXPolicy
 
@@ -67,6 +68,8 @@ class Pipeline:
         self.base = self.params = MarketParams(edges=config.market.edges)
         self.run_id = store.start_run(config.name, config.to_dict(), config.digest())
         self.step = 0
+        self.listed = order_list(config.rl.size_step)
+        self.gap = Gap() if config.rl.learn_gap else None
         self._warm = None  # the undecided policy that drifting is measured from
         self._average = None  # the policy in training, averaged over its recent steps
         self._averaged = 0  # how many steps are in that average
@@ -124,7 +127,8 @@ class Pipeline:
             regimes=REGIMES if self.config.market.source == "arena" else None,
             strategies=STRATEGIES,
             prompts={"full": SYSTEM, "compacted": COMPACTED},
-            orders=[_order(order) for order in GRID] if self.config.rl.learn_from == "orders" else None,
+            orders=[_order(order) for order in BOARD.orders] if self.config.rl.learn_from == "orders" else None,
+            graded=len(self.listed),
         )
         self._open_market()
         if self.policy.is_language_model:
@@ -144,7 +148,13 @@ class Pipeline:
             self.forge = make_forge(self.config, self.params)
             self.held_out = self.forge.held_out(self.config.eval.tasks)
             choose_on = self.forge.train(-1 % 2**31, _YARDSTICK_WINDOWS)
-            self.marks: Yardsticks = yardsticks(choose_on, self.held_out, self.config)
+            self.marks: Yardsticks = yardsticks(choose_on, self.held_out, self.listed, self.config)
+            if self.config.rl.relative:
+                self._sample = grade(choose_on, self.listed.orders, self.config)
+            if self.gap:
+                self._shown = grade(choose_on, BOARD.orders, self.config)
+                real = grade(choose_on, BOARD.orders, self.config, self.forge.costs)
+                self._really_missing = _by_size(self._shown.rewards - real.rewards)
             if self._first_oracle is None:
                 self._first_oracle = self.marks.oracle
             self._emit(
@@ -213,25 +223,27 @@ class Pipeline:
         """Every order of the list is graded on every window, and nothing has to be written."""
         rl = self.config.rl
         with self._stage("verify"):
-            rewards = order_rewards(tasks, GRID, self.config).T
+            rewards = self._corrected(grade(tasks, self.listed.orders, self.config)).T
         with self._stage("train"):
             began = time.perf_counter()
             rng = np.random.default_rng([self.config.seed, self.params.generation, self.step, 5])
-            lessons = [lesson(self.policy, task, row, rng) for task, row in zip(tasks, rewards, strict=True)]
+            lessons = [lesson(self.policy, task, self.listed, row, rng) for task, row in zip(tasks, rewards, strict=True)]
             for epoch in range(rl.epochs):
                 metrics, now = self.policy.learn(lessons, self._aim())
                 metrics |= self._update()
                 learned = now if epoch == 0 else learned  # what the policy thought before it saw the rewards
             self._remember()
-            does = [summary(logp, row) for logp, row in zip(learned, rewards, strict=True)]
+            does = [summary(logp, self.listed, row) for logp, row in zip(learned, rewards, strict=True)]
             self._emit(
                 "orders",
                 aim=asdict(self._aim()),
                 windows=[
-                    {"task": task.id, "rewards": row, "policy": np.exp(logp[0]), "finished": do["finished"]}
-                    for task, row, logp, do in zip(tasks[:_SHOWN_TASKS], rewards, learned, does, strict=False)
+                    self._window(task, one, row, np.exp(logp[0])) | {"finished": do["finished"]}
+                    for task, one, row, logp, do in zip(tasks[:_SHOWN_TASKS], lessons, rewards, learned, does, strict=False)
                 ],
             )
+            if self.gap:
+                self._place(tasks, [np.exp(logp[0]) for logp in learned])
             self._emit(
                 "train",
                 **metrics,
@@ -245,8 +257,41 @@ class Pipeline:
     def _aim(self) -> Aim:
         """What the policy is charged for being decided, in units of reward."""
         rl = self.config.rl
-        unit = max(self.marks.worth, _LEAST_WORTH) if rl.relative else 1.0
+        # What the best order of a window earns on average, chosen with hindsight.
+        unit = max(self._corrected(self._sample).max(axis=0).mean(), _LEAST_WORTH) if rl.relative else 1.0
         return Aim(rl.kl_weight * unit, rl.cover * unit)
+
+    def _corrected(self, grades: Grades) -> np.ndarray:
+        """The replay's rewards, less what real orders have shown to be missing in them."""
+        return grades.rewards - self.gap.missing(self.listed.orders, grades.trades) if self.gap else grades.rewards
+
+    def _place(self, tasks: list[Task], policy: list[np.ndarray]) -> None:
+        """One real order per window, drawn from what the policy would do there, and what it shows about the replay."""
+        rng = np.random.default_rng([self.config.seed, self.params.generation, self.step, 6])
+        orders = [self.listed.orders[rng.choice(len(p), p=p / p.sum())] for p in policy]
+        earned = self.forge.place(tasks, orders, rng)
+        promised = self.gap.learn(tasks, orders, earned)
+        self._emit(
+            "fills",
+            placed=self.gap.placed,
+            windows=[
+                {"order": _order(order), "promised": p, "real": r}
+                for order, p, r in zip(orders[:_SHOWN_TASKS], promised, earned, strict=False)
+            ],
+            learned=_by_size(self.gap.missing(BOARD.orders, self._shown.trades)),
+            missing=self._really_missing,
+        )
+
+    def _window(self, task: Task, one: Lesson, rewards: np.ndarray, policy: np.ndarray) -> dict:
+        """What the page shows of a window. A long list has thousands of numbers, the board has 49."""
+        board = self.listed.on_board(rewards, policy)
+        shown = {"task": task.id, "rewards": board[0], "policy": board[1], "mean": (rewards * policy).sum()}
+        for name, k in (("best", int(rewards.argmax())), ("own", placed(one.tree.routes[0], policy))):
+            shown[name] = {"order": _order(self.listed.orders[k]), "reward": rewards[k]}
+        strategies = np.array([order.strategy for order in self.listed.orders])
+        for name, aim in zip(("pays", "stays"), targets(one.tree.choices[0], self._aim()), strict=True):
+            shown[name] = np.bincount(strategies, np.exp(aim))  # what the policy is pulled towards, per strategy
+        return shown
 
     def _update(self) -> dict[str, float]:
         """The rate rises over the first steps and may fall towards the end."""
@@ -460,6 +505,11 @@ def _per_reply(drift: np.ndarray, groups: list[list[Episode]]) -> float:
 
 
 # what the interface needs to draw -----------------------------------------------------------
+
+
+def _by_size(missing: np.ndarray) -> np.ndarray:
+    """[orders of the board, windows] -> [strategies that trade, sizes], averaged over lookbacks and windows."""
+    return missing[:-1].reshape(len(STRATEGIES) - 1, -1, len(BOARD.sizes), missing.shape[1]).mean(axis=(1, 3))
 
 
 def _order(order: Order | None) -> dict | None:
