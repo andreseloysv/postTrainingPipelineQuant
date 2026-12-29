@@ -1,8 +1,8 @@
 [
   { "file": "qwen3-seed-12-warm.json.gz", "name": "Qwen3 0.6B, seed 12" },
   { "file": "qwen3-seed-11-warm.json.gz", "name": "Qwen3 0.6B, seed 11" },
-  { "file": "qwen3-seed-12-orders.json.gz", "name": "Qwen3 0.6B, seed 12, every order" },
-  { "file": "qwen3-seed-11-orders.json.gz", "name": "Qwen3 0.6B, seed 11, every order" },
+  { "file": "qwen3-seed-12-orders.json.gz", "name": "Every order, seed 12" },
+  { "file": "qwen3-seed-11-orders.json.gz", "name": "Every order, seed 11" },
   { "file": "qwen3-seed-12.json.gz", "name": "Qwen3 0.6B, seed 12, before the fix" },
   { "file": "qwen3-seed-11.json.gz", "name": "Qwen3 0.6B, seed 11, before the fix" },
   { "file": "fast.json.gz", "name": "Fast policy, arena" },
