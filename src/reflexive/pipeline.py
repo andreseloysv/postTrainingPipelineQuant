@@ -246,7 +246,7 @@ class Pipeline:
         """What the policy is charged for being decided, in units of reward."""
         rl = self.config.rl
         unit = max(self.marks.worth, _LEAST_WORTH) if rl.relative else 1.0
-        return Aim(rl.kl_weight * unit, rl.cover * unit, rl.detail)
+        return Aim(rl.kl_weight * unit, rl.cover * unit)
 
     def _update(self) -> dict[str, float]:
         """The rate rises over the first steps and may fall towards the end."""

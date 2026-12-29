@@ -26,11 +26,10 @@ class Choice:
 
 @dataclass(frozen=True)
 class Aim:
-    """What the policy should make of a choice; see `choice_loss`."""
+    """What the policy should make of a choice; see `lesson_loss`."""
 
     charge: float  # reward that one nat of distance from the prior costs
     cover: float  # the same for the part that keeps every good reply in play
-    detail: float = 1.0  # share of both that decisions after the first one of a reply cost
 
 
 @dataclass(frozen=True)
@@ -134,29 +133,18 @@ class Lesson:
         return self.tree.tokens[1:]
 
 
-def _by_group(values: np.ndarray, groups: np.ndarray) -> np.ndarray:
-    """log(sum(exp)) over the replies that begin with the same decision, one number per reply."""
-    return np.array([np.logaddexp.reduce(values[groups == g]) for g in groups])
+def targets(choice: Choice, aim: Aim) -> tuple[np.ndarray, np.ndarray]:
+    """Log-probabilities of the best policy for this context alone, p* ~ prior * exp(reward / charge), with
+    either charge."""
+
+    def best(charge: float) -> np.ndarray:
+        value = np.log(choice.prior) + choice.rewards / charge
+        return value - np.logaddexp.reduce(value)
+
+    return best(aim.charge), best(aim.cover)
 
 
-def targets(choice: Choice, groups: np.ndarray, charge: float, detail: float) -> tuple[np.ndarray, np.ndarray]:
-    """The best policy for this context alone, as log-probabilities of the first decision of every reply and of
-    the rest of it. `groups` numbers the first decisions.
-
-    With one charge for everything that is p* ~ prior * exp(reward / charge). It judges a first decision by
-    a soft average over all replies that begin with it. Where many of them are bad, that hides a good one, and a
-    policy that decides word by word never gets there. With a lower charge for the rest, a first decision is
-    worth nearly as much as the best reply behind it.
-    """
-    before = _by_group(np.log(choice.prior), groups)
-    rest = np.log(choice.prior) - before + choice.rewards / (charge * detail)
-    worth = _by_group(rest, groups)
-    first = before + detail * worth
-    size = np.array([(groups == g).sum() for g in groups])
-    return first - np.logaddexp.reduce(first - np.log(size)), rest - worth
-
-
-def choice_loss(logp: np.ndarray, choice: Choice, groups: np.ndarray, aim: Aim) -> tuple[float, np.ndarray]:
+def choice_loss(logp: np.ndarray, choice: Choice, aim: Aim) -> tuple[float, np.ndarray]:
     """Loss of one choice, and its gradient with respect to `logp`, the log-probability of every reply.
 
     Two questions are asked at the same time, each with half the weight:
@@ -167,17 +155,10 @@ def choice_loss(logp: np.ndarray, choice: Choice, groups: np.ndarray, aim: Aim) 
     KL(p* || p)  What would have been right here? With its own, higher charge `cover`. It never lets go of a
                  reply that is right somewhere, but alone it follows every accident of the future.
     """
-    first, rest = targets(choice, groups, aim.charge, aim.detail)
-    cover = sum(targets(choice, groups, aim.cover, aim.detail))
-    p, right, begins = np.exp(logp), np.exp(cover), _by_group(logp, groups)
-    away = begins - first + aim.detail * (logp - begins - rest)
-    loss = 0.5 * (p * away).sum() + 0.5 * (right * (cover - logp)).sum()
-    return float(loss), 0.5 * (p * (away + 1) - right)
-
-
-def first_decisions(routes: Sequence[Sequence[tuple[int, int]]]) -> np.ndarray:
-    """Which option every reply takes where the replies part for the first time."""
-    return np.array([route[0][1] for route in routes])
+    average, cover = targets(choice, aim)
+    p, right = np.exp(logp), np.exp(cover)
+    loss = 0.5 * (p * (logp - average)).sum() + 0.5 * (right * (cover - logp)).sum()
+    return float(loss), 0.5 * (p * (logp - average + 1) - right)
 
 
 @dataclass
@@ -213,7 +194,7 @@ def lesson_loss(tree: Tree, logits: Callable[[int], np.ndarray], aim: Aim) -> Le
         add(split.node, split.weight * (_softmax(z) - _softmax(allowed)))
     logp = [np.array([sum(among[s][o] for s, o in route) for route in routes]) for routes in tree.routes]
     for choice, routes, seen in zip(tree.choices, tree.routes, logp, strict=True):
-        part, pull = choice_loss(seen, choice, first_decisions(routes), aim)
+        part, pull = choice_loss(seen, choice, aim)
         loss += part
         for route, g in zip(routes, pull, strict=True):
             for s, o in route:

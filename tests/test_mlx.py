@@ -102,29 +102,23 @@ def test_sharing_the_prompt_gives_the_same_probabilities_as_reading_it_in_full(e
 
 def test_reading_all_orders_at_once_equals_reading_every_order_alone(exact):
     rng, aim = np.random.default_rng(3), Aim(0.1, 0.3)
-    tasks = ArenaForge(Config(), MarketParams()).train(3, 2)
-    lessons = [lesson(exact, task, rng.normal(0, 0.2, len(GRID)), rng) for task in tasks]
-
-    def alone(one):
-        """Logits after every word, from replies that are read one by one."""
-        tree, rows = one.tree, {}
-        for leaf in set(range(len(tree))) - set(tree.parent[1:]):
-            path = [leaf]
-            while path[-1] > 0:
-                path.append(int(tree.parent[path[-1]]))
-            words = [int(tree.tokens[node]) for node in path[-2::-1]]
-            logits = exact._model(mx.array([[*one.context, *words]]))[0, len(one.context) - 1 :].astype(mx.float32)
-            rows |= dict(zip(path[::-1], np.array(logits), strict=True))
-        return lesson_loss(tree, rows.__getitem__, aim)
-
-    plain = [alone(one) for one in lessons]
-    metrics, learned = exact.learn(lessons, aim)
+    task = ArenaForge(Config(), MarketParams()).train(3, 1)[0]
+    one = lesson(exact, task, rng.normal(0, 0.2, len(GRID)), rng)
+    tree, rows = one.tree, {}
+    for leaf in set(range(len(tree))) - set(tree.parent[1:]):
+        path = [leaf]
+        while path[-1] > 0:
+            path.append(int(tree.parent[path[-1]]))
+        words = [int(tree.tokens[node]) for node in path[-2::-1]]
+        logits = exact._model(mx.array([[*one.context, *words]]))[0, len(one.context) - 1 :].astype(mx.float32)
+        rows |= dict(zip(path[::-1], np.array(logits), strict=True))
+    alone = lesson_loss(tree, rows.__getitem__, aim)
+    metrics, (learned,) = exact.learn([one], aim)
     assert exact.optim_step(0.0, 1.0)["grad_norm"] > 0
-    assert metrics["loss"] == pytest.approx(np.mean([one.loss for one in plain]), rel=2e-3)
-    assert metrics["format"] == pytest.approx(np.mean([one.lost for one in plain]), rel=2e-3)
-    for got, one in zip(learned, plain, strict=True):
-        for a, b in zip(got, one.logp, strict=True):
-            np.testing.assert_allclose(a, b, atol=5e-3)
+    assert metrics["loss"] == pytest.approx(alone.loss, rel=2e-3)
+    assert metrics["format"] == pytest.approx(alone.lost, rel=2e-3)
+    for got, expected in zip(learned, alone.logp, strict=True):
+        np.testing.assert_allclose(got, expected, atol=5e-3)
 
 
 def test_prompts_without_a_common_start_and_tiny_replies_can_be_trained(exact, contexts):

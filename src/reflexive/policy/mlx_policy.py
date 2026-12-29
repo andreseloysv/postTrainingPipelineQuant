@@ -204,8 +204,8 @@ class MLXPolicy(Chat):
         mlx_tree.any_position(self._model)
 
         def objective(model, a):
-            first, rest, lost = mlx_tree.read(model, self._logits, a)
-            return mlx_tree.loss(first, rest, lost, a) / len(lessons), (first + rest, lost)
+            logp, lost = mlx_tree.read(model, self._logits, a)
+            return mlx_tree.loss(logp, lost, a) / len(lessons), (logp, lost)
 
         total = format_ = 0.0
         learned: list[list[np.ndarray]] = [[] for _ in lessons]

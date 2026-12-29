@@ -57,10 +57,8 @@ class RL:
     # Charge per nat of KL to the warm start. The warm start is undecided on purpose, so this works as
     # an entropy bonus on the decisions. Without it the policy settles on one strategy for everything.
     kl_weight: float = 0.05
-    # Only for "orders": the same charge for the half of the signal that keeps every good order in play, and
-    # the share of both charges that applies to lookback and size, once the strategy is chosen; see rl/tree.py
+    # Only for "orders": the same charge for the half of the signal that keeps every good order in play.
     cover: float = 0.3
-    detail: float = 1.0
     # Only for "orders": count both charges in what the best order of a window earns on average in the training
     # windows of the current market. A harder market pays less. With a fixed charge being undecided gets cheaper
     # and cheaper in comparison, and an undecided policy earns most by staying out.
@@ -122,8 +120,8 @@ class Config:
     def __post_init__(self):
         if self.rl.learn_from not in ("answers", "orders"):
             raise ValueError(f"unknown learn_from {self.rl.learn_from!r}; use answers or orders")
-        if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover, self.rl.detail) <= 0:
-            raise ValueError("learning from every order needs kl_weight, cover and detail above 0")
+        if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover) <= 0:
+            raise ValueError("learning from every order needs kl_weight and cover above 0")
         if self.rl.relative and self.rl.learn_from != "orders":
             raise ValueError("charges relative to the market need learn_from = orders")
         if self.rl.learn_from == "orders" and self.backend == "tinker":
