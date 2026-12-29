@@ -27,6 +27,7 @@ from reflexive.rl.warmup import demonstrations
 from reflexive.store import Store
 
 _YARDSTICK_WINDOWS = 320
+_LEAST_WORTH = 0.01  # a market in which nothing pays would make every decision free
 _TEXT_EVERY = 0.12  # seconds between live text updates
 # The page draws this much of a step. A batch for GPUs has far more, and storing all of it would
 # take gigabytes per run. Training and all averages use everything.
@@ -242,8 +243,10 @@ class Pipeline:
             )
 
     def _aim(self) -> Aim:
+        """What the policy is charged for being decided, in units of reward."""
         rl = self.config.rl
-        return Aim(rl.kl_weight, rl.cover, rl.detail)
+        unit = max(self.marks.worth, _LEAST_WORTH) if rl.relative else 1.0
+        return Aim(rl.kl_weight * unit, rl.cover * unit, rl.detail)
 
     def _update(self) -> dict[str, float]:
         """The rate rises over the first steps and may fall towards the end."""

@@ -61,6 +61,10 @@ class RL:
     # the share of both charges that applies to lookback and size, once the strategy is chosen; see rl/tree.py
     cover: float = 0.3
     detail: float = 1.0
+    # Only for "orders": count both charges in what the best order of a window earns on average in the training
+    # windows of the current market. A harder market pays less. With a fixed charge being undecided gets cheaper
+    # and cheaper in comparison, and an undecided policy earns most by staying out.
+    relative: bool = False
     clip_low: float = 0.8
     clip_high: float = 1.28  # DAPO: more room upwards keeps rare good answers alive
     epochs: int = 1
@@ -120,6 +124,8 @@ class Config:
             raise ValueError(f"unknown learn_from {self.rl.learn_from!r}; use answers or orders")
         if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover, self.rl.detail) <= 0:
             raise ValueError("learning from every order needs kl_weight, cover and detail above 0")
+        if self.rl.relative and self.rl.learn_from != "orders":
+            raise ValueError("charges relative to the market need learn_from = orders")
         if self.rl.learn_from == "orders" and self.backend == "tinker":
             raise ValueError("learning from every order is not written for the hosted service yet, use learn_from = answers")
         if self.rl.advantage == "softmax" and self.rl.kl_weight <= 0:

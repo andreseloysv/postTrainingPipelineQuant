@@ -1,12 +1,13 @@
 """The whole loop, on the policy that needs no model."""
 
 import threading
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
 from reflexive.config import RL, Config, Eval, Market, load
-from reflexive.evals.evaluate import evaluate
+from reflexive.evals.evaluate import GRID, evaluate, order_rewards
 from reflexive.pipeline import Pipeline
 from reflexive.policy.linear import LinearPolicy
 from reflexive.store import Store, plain
@@ -108,10 +109,29 @@ def test_the_loop_learns_from_every_order_and_writes_none(tmp_path):
     assert scores[0] < 0 < scores[-1]
 
 
+def test_the_charge_shrinks_with_what_the_market_pays(tmp_path):
+    rl = RL(learn_from="orders", lr=0.04, tasks=8, kl_weight=0.25, cover=0.75, relative=True)
+    pipeline = Pipeline(Config(rl=rl, market=Market(futures=16), eval=Eval(tasks=24, futures=1)), Store(tmp_path / "test.db"), tmp_path)
+    pipeline._prepare()
+    pipeline._train_step()
+    easy = pipeline._aim()
+    best = order_rewards(pipeline.forge.train(-1 % 2**31, 320), GRID, pipeline.config).max(axis=0).mean()
+    assert (easy.charge, easy.cover) == (pytest.approx(0.25 * best), pytest.approx(0.75 * best))
+    pipeline.params = replace(pipeline.params, edges=tuple(edge / 2 for edge in pipeline.params.edges), generation=1)
+    pipeline._open_market()
+    pipeline._train_step()
+    hard = pipeline._aim()
+    assert hard.charge < 0.6 * easy.charge
+    assert hard.cover / hard.charge == pytest.approx(3)
+    shown = [event["aim"]["charge"] for event in pipeline.store.events(pipeline.run_id) if event["type"] == "orders"]
+    assert shown == [pytest.approx(easy.charge, abs=1e-3), pytest.approx(hard.charge, abs=1e-3)]
+
+
 @pytest.mark.parametrize(
     ("backend", "rl", "says"),
     [
         ("linear", {"learn_from": "books"}, "unknown learn_from"),
+        ("linear", {"relative": True}, "relative"),
         ("linear", {"learn_from": "orders", "kl_weight": 0.0}, "above 0"),
         ("linear", {"learn_from": "orders", "cover": 0.0}, "above 0"),
         ("tinker", {"learn_from": "orders"}, "hosted service"),

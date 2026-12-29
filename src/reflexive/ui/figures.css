@@ -221,15 +221,18 @@ details .scroll {
   outline-offset: -4px;
 }
 .board {
-  min-width: 620px;
+  min-width: 640px;
 }
 .board thead th {
   padding-left: 0;
 }
+.board tr > th:first-child {
+  padding-right: 10px;
+}
 .board tr:nth-child(2) th {
   font-size: var(--small);
 }
-.board :is(td, th):nth-child(4n + 1):not(:first-child, :last-child) {
+.board :is(td, th):nth-child(4n + 1):not(:first-child, [rowspan]) {
   border-right: 6px solid var(--bg);
 }
 .meter {

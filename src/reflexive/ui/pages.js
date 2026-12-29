@@ -59,7 +59,7 @@ const views = {
     const finishing = part();
     return {
       title: "The loop",
-      lead: ({ market, run }) => `${actor(run)} learns to trade from the results of its own decisions. Each time it is good enough to be promoted, ${market?.calendar ? "time moves on to days it has never seen" : "the market gets harder"}.`,
+      lead: ({ market, run }) => `${actor(run)} learns to trade from ${run?.orders ? "what every possible order would have earned" : "the results of its own decisions"}. Each time it is good enough to be promoted, ${market?.calendar ? "time moves on to days it has never seen" : "the market gets harder"}.`,
       figure: "loop",
       beside: h("div", { class: "figure" }, number, meaning),
       body: [
@@ -321,11 +321,11 @@ const views = {
         const revealed = Boolean(orders);
         const best = window && window.rewards.indexOf(Math.max(...window.rewards));
         heading.textContent = `Window ${i + 1}${revealed && tasks[i].regime ? `, ${windowName(tasks[i], i, true)}` : ""}`;
-        rewards.show([window, run], () => board(run.orders, window?.rewards, { marked: best, both: true, least: 0.25, format: signed }));
-        chances.show([window, run], () => board(run.orders, window?.policy, { marked: window && placed(window.policy, run), least: 0.05, format: percent }));
+        rewards.show([window, run], () => board(run.orders, window?.rewards, { marked: best, both: true, full: 0.4, format: signed }));
+        chances.show([window, run], () => board(run.orders, window?.policy, { marked: window && placed(window.policy, run), full: 0.25, format: percent }));
         pull.show([window, run], () => (window ? pulled(window, orders.aim, run) : quiet("The orders are graded in a moment.")));
         windows.show([orders, tasks, i], () => table(
-          ["Window", "Best order", "Earns", "It would place", "Earns", "On average", "Finishes"],
+          ["Window", "Best order", "It would place", "Best earns", "Its order earns", "On average", "Finishes"],
           tasks.map((task, k) => {
             const one = orders?.windows[k];
             const name = windowName(task, k, revealed);
@@ -335,11 +335,11 @@ const views = {
               pick: () => ctx.pick({ task: k }),
               selected: k === i,
               cells: [
-                name, orderText(run.orders[top]), signed(one.rewards[top]), orderText(run.orders[own]), signed(one.rewards[own]),
+                name, orderText(run.orders[top]), orderText(run.orders[own]), signed(one.rewards[top]), signed(one.rewards[own]),
                 signed(one.rewards.reduce((sum, r, o) => sum + r * one.policy[o], 0), 3), percent(one.finished),
               ],
             };
-          })));
+          }), 3));
       },
     };
   },
@@ -588,7 +588,7 @@ function judged({ episodes, run }, i, j, ctx) {
 }
 
 /** Per strategy: how likely it is now, and the two best policies for this window alone that it is pulled towards. */
-function pulled({ rewards, policy }, { charge, cover }, { orders, strategies }) {
+function pulled({ rewards, policy }, { charge, cover }, { orders, strategies, config }) {
   const of = (name) => orders.map((_, k) => k).filter((k) => orders[k].strategy === name);
   const prior = orders.map(({ strategy }) => 1 / strategies.length / of(strategy).length);
   const best = (price) => {
@@ -603,7 +603,7 @@ function pulled({ rewards, policy }, { charge, cover }, { orders, strategies }) 
       name === "flat" ? "flat, stay out" : name, share(policy, name), share(pays, name), share(right, name),
     ])),
     quiet("The model is pulled towards both columns on the right, half and half. “Pays here” asks what would earn most. “Stays in play” is more patient: it keeps every strategy that was right in some window, so that none is lost before the model has learned when to use it."),
-    quiet(`An order without is_done fails with −1, and the model has to find that out as well. Leaving the undecided start costs ${plain(charge)} per nat in the first column and ${plain(cover)} in the second.`),
+    quiet(`An order without is_done fails with −1, and the model has to find that out as well. Leaving the undecided start costs ${plain(charge)} per nat in the first column and ${plain(cover)} in the second.${config.rl.relative ? " Both prices follow what the best orders earn in this market, so a harder market does not make the model give up." : ""}`),
   ];
 }
 

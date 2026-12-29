@@ -216,8 +216,7 @@ main {
   font-size: var(--label);
   font-weight: 500;
 }
-.body table + h4,
-.body p + h4 {
+.body :is(table, p, div) + h4 {
   margin-top: 28px;
 }
 .body h4 span {

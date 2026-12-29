@@ -340,11 +340,10 @@ export function spark({ path, ahead }, revealed) {
 }
 
 /** One number per order of the list: a block of columns per strategy, a row per lookback, and staying out at the end.
- *  `both`: numbers below zero have a colour of their own. `least`: the full colour stands for at least this much. */
-export function board(orders, values, { marked, both = false, least, format }) {
+ *  `both`: numbers below zero have a colour of their own. `full`: from this size on a number has the full colour, so windows can be compared. */
+export function board(orders, values, { marked, both = false, full, format }) {
   const strategies = [...new Set(orders.map(({ strategy }) => strategy))].filter((name) => name !== "flat");
   const [lookbacks, sizes] = ["lookback", "size"].map((word) => [...new Set(orders.filter((o) => o.strategy !== "flat").map((o) => o[word]))]);
-  const full = Math.max(least, ...(values ?? []).map(Math.abs));
   const cell = (k, props) => {
     const value = values?.[k];
     const share = value === undefined ? 0 : Math.min(1, Math.abs(value) / full);

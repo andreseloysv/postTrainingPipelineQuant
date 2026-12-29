@@ -115,6 +115,7 @@ class Yardsticks:
     # The best order given the hidden regime and whether it is a trap: an upper bound per window.
     # None in a real market, where nobody knows.
     best_rewards: np.ndarray | None
+    worth: float  # what the best order of a window earns on average on the separate windows, chosen with hindsight
 
     @property
     def fixed(self) -> float:
@@ -129,9 +130,9 @@ def yardsticks(choose_on: list[Task], score_on: list[Task], config: Config) -> Y
     chosen = order_rewards(choose_on, GRID, config)
     best_rule = int(chosen.mean(axis=1).argmax())
     scored = order_rewards(score_on, GRID, config)
-    fixed, fixed_rewards = GRID[best_rule], scored[best_rule]
+    fixed, fixed_rewards, worth = GRID[best_rule], scored[best_rule], float(chosen.max(axis=0).mean())
     if any(task.regime is None for task in score_on):
-        return Yardsticks(fixed, fixed_rewards, None)
+        return Yardsticks(fixed, fixed_rewards, None, worth)
     known, asked = ([(task.regime, task.trap) for task in tasks] for tasks in (choose_on, score_on))
     best = np.zeros(len(score_on))
     for cell in set(asked):
@@ -139,4 +140,4 @@ def yardsticks(choose_on: list[Task], score_on: list[Task], config: Config) -> Y
         rule = int(chosen[:, seen].mean(axis=1).argmax()) if seen else len(GRID) - 1
         where = [i for i, k in enumerate(asked) if k == cell]
         best[where] = scored[rule, where]
-    return Yardsticks(fixed, fixed_rewards, best)
+    return Yardsticks(fixed, fixed_rewards, best, worth)
