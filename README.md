@@ -154,9 +154,10 @@ are close on the same windows. The one with a teacher is ahead in the hardest ma
 0.004 ± 0.002, and behind by 0.011 in the first one.
 
 Its weak spot is the market right after a promotion. The teacher knows the new traps after ten seconds, and the model
-needs about 80 steps for them. In a first test a small layer on top of the model was solved against the teacher instead
-of training the model. That closed most of the gap at once, but the gain was lost when the model trained on, and in one
-of eight tries the layer broke the replies. It is not built.
+needs about 80 steps for them. Two ways out were tested and are not built. A small layer on top of the model, solved
+against the teacher instead of trained, closed most of the gap at once. But the gain was lost when the model trained on,
+and in one of eight tries the layer broke the replies. Going on from the champion with a fresh optimizer did better: 40
+steps earned +0.057 and +0.063 where the runs earned +0.029 and +0.047.
 [How it works, where reward is lost and what was tried](docs/design.md#a-teacher-that-averages-first).
 
 The page has the older runs as well. Before the change, seed 11 was promoted at step 60 with +0.189, fell to −0.076 in

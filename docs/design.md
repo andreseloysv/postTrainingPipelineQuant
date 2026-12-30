@@ -611,15 +611,25 @@ Two more checks show where such a layer fails. In the first one the layer stayed
 more steps underneath it, on the windows of the run. The gain was gone: +0.029 and +0.049, out of 17 and 20% of the
 traps, where the layer alone had brought +0.051 and +0.056 (solved from 1,024 windows this time). A likely reason: the
 layer answers for the traps, so the weights have nothing to learn there, and once the weights have moved, the layer no
-longer fits what they tell it. In the second one the layer was solved again on the champions of step 80. With seed 11
-that lifted the exam from +0.029 to +0.049. With seed 12 it broke the replies: that champion finished only 29% of its
-orders. So a layer like this must be solved again whenever the weights have moved, the model must train without it, and
-it needs an exam of its own before it is used.
+longer fits what they tell it. In the second one the layer was solved again on the champions of step 80, from 1,024
+windows. With seed 11 that lifted the exam from +0.029 to +0.049. With seed 12 it broke the replies: that champion
+finished only 29% of its orders. The layer had fitted its 1,024 windows almost exactly and was wrong on new ones. Where
+the model names its strategy, the layer changed the word in 87% of the replies, and after a word that was forced on it
+the model often misspelled it, "flatt" for "flat", and lost the format. At all other places the layer was quiet, so it
+does not help to switch it off there. The first tests had three times as many windows and chose the settings of the
+layer on windows that the solve had not seen. So a layer like this must be solved again whenever the weights have moved,
+the model must train without it, and it needs an exam of its own before it is used.
 
-The first check has a second finding. Its 40 steps without a layer earned +0.057 and +0.063 and left 64 and 89% of the
-traps alone. The runs earned +0.029 and +0.047 in these same steps. The check starts from the champion with a fresh
-optimizer and its teacher knows the real costs. A run goes on from the weights that it was training, which are not the
-averaged ones of the champion, and keeps its optimizer as it is. Which of these makes the difference is not known yet.
+**Starting again at a promotion, tested and not built.** The first check has a second finding. Its 40 steps without a
+layer earned +0.057 and +0.063 and left 64 and 89% of the traps alone. The runs earned +0.029 and +0.047 in these same
+steps. The check starts from the champion, which holds the averaged weights, with a fresh optimizer. A run goes on from
+the weights that it was training and keeps its optimizer as it is. Repeated, the check earned +0.059 and +0.063. With an
+optimizer that had first seen 20 steps of the market before, without moving a weight, it earned +0.035 with seed 11 and
++0.068 with seed 12. So a fresh optimizer does not always matter, but all four tries with it came out well, and one of
+the two without it did not. In the stand-in a fresh optimizer brings three to four points in the second market, going on
+from the champion one, and both together five, give or take one. Starting an optimizer again when the problem changes is
+known to help [an agent that learns Atari games](https://arxiv.org/abs/2306.17833). Why it helps here is not shown. The
+teacher of these checks knew the real costs, and the checks are not in this repository.
 
 What this does not show:
 
@@ -631,6 +641,9 @@ What this does not show:
   have that many independent windows.
 - That the settings are untouched by these markets. They were chosen with the stand-in, in the markets of the two
   earlier runs with the same seeds, on other windows. The learning rate of the language model was tested on seed 13.
+- That the training is steady. With this lesson the loss for leaving the reply format went over 0.2 in eight and six
+  steps after the first four, against one and four in the runs before. Those had a charge for drifting and a learning
+  rate that falls. The exams do not show it: every order in them was finished.
 - How much of it is luck. Two seeds are no statistics. A first run with seed 12 used the same lesson and was promoted
   three times. Until step 40 both runs went alike, with +0.118 and +0.117. At step 80 the first one earned +0.062 where
   the run above earned +0.046. Its fourth exam, +0.016, was refused with a gain of +0.002 and a lower bound of −0.001.
