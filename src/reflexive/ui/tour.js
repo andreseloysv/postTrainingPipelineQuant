@@ -1,6 +1,6 @@
 import { h, minus, percent, signed, whole } from "./dom.js";
-import { actor } from "./pages.js";
-import { caution, era, graded, rivals } from "./state.js";
+import { actor, unmarked } from "./pages.js";
+import { caution, era, graded, rivals, taught } from "./state.js";
 
 const first = (events, test) => events.findIndex(test);
 const type = (name) => (event) => event.type === name;
@@ -49,8 +49,10 @@ const STOPS = [
   {
     station: "answers",
     at: (events) => first(events, type("orders")),
-    title: "Every order gets a grade",
-    text: ({ run }) => `The hidden bars are revealed, and the verifier trades all ${whole(graded(run))} orders of the list on them, with fees, slippage and a charge for risk. That takes a fraction of the time that writing a few answers takes, so nothing has to be written here. The model says how likely it is to place each order.`,
+    title: ({ run }) => (taught(run) ? "The averaging is done before the lesson" : "Every order gets a grade"),
+    text: ({ run }) => taught(run)
+      ? `Two windows can read the same and still pay differently. So before the first lesson a processor replayed ${whole(taught(run))} windows of this market, in seconds, and noted what all ${whole(graded(run))} orders earned, with fees, slippage and a charge for risk. The grade of an order is its average where the prompt reads the same. The model writes nothing here. It only says how likely it is to place each order.`
+      : `The hidden bars are revealed, and the verifier trades all ${whole(graded(run))} orders of the list on them, with fees, slippage and a charge for risk. That takes a fraction of the time that writing a few answers takes, so nothing has to be written here. The model says how likely it is to place each order.`,
   },
   {
     station: "answers",
@@ -62,7 +64,9 @@ const STOPS = [
     station: "model",
     at: (events) => first(events, type("train")),
     title: "Credit flows back into the model",
-    text: ({ run }) => run.orders
+    text: ({ run }) => taught(run)
+      ? "The model moves towards what the teacher would do, for all orders at once. Only small adapters on top of the frozen model change. The numbers are known by now, so all of the training goes into putting them where the model decides: into its weights."
+      : run.orders
       ? "Every order that pays more than the others becomes more likely, all at once. Only small adapters on top of the frozen model change. A charge for leaving the undecided start keeps it from settling on one favourite strategy too early."
       : "The best answers of a group become more likely, the others less. Only small adapters on top of the frozen model change. A charge for drifting keeps it from settling on one favourite strategy too early.",
   },
@@ -103,7 +107,7 @@ const STOPS = [
     },
     text: (state) => {
       const { step, traps, real } = caution(state).at(-1);
-      return `Only fading volume gives a trap away, and nothing tells the policy so. At step ${step} it stays out of ${percent(traps.out)} of the traps, and of ${percent(real.out)} of the real setups.`;
+      return `${unmarked(state.run).replace("gives it away", "gives a trap away")} At step ${step} the policy stays out of ${percent(traps.out)} of the traps, and of ${percent(real.out)} of the real setups.`;
     },
   },
   {

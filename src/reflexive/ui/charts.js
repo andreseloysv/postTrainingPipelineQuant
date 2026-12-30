@@ -1,4 +1,4 @@
-import { h, lines, minus, signed, svg, table } from "./dom.js";
+import { h, lines, minus, percent, signed, svg, table } from "./dom.js";
 
 const LEFT = 42; // room for the numbers of the axis
 
@@ -377,13 +377,26 @@ export function matrix(counts, rows, columns) {
       const total = row.reduce((a, b) => a + b, 0);
       return h("tr", null, h("th", { scope: "row" }, rows[i]), row.map((n, k) => {
         const share = total ? n / total : 0;
-        return h("td", {
-          class: rows.length > 1 && i === k ? "right" : null,
-          style: {
-            background: `color-mix(in oklab, var(--learning) ${Math.round(share * 100)}%, var(--raised))`,
-            color: share > 0.73 ? "var(--bg)" : share ? "var(--ink)" : "var(--dim)",
-          },
-        }, String(n));
+        return h("td", { class: rows.length > 1 && i === k ? "right" : null, style: shade(share) }, String(n));
       }));
     })));
 }
+
+/** Shares by two facts, as shades with their numbers. `null` where nothing was counted. */
+const heat = (shares, rows, columns) =>
+  h("table", { class: "matrix heat" },
+    h("thead", null, h("tr", null, h("td"), columns.map((name) => h("th", { scope: "col" }, name)))),
+    h("tbody", null, shares.map((row, i) =>
+      h("tr", null, h("th", { scope: "row" }, rows[i]), row.map((share) =>
+        share === null ? h("td") : h("td", { style: shade(share) }, percent(share)))))));
+
+/** How often a teacher would trade one strategy, and under it how often the model does; see `sideBySide`. */
+export const facing = ({ teacher, model, volumes, strengths }) => [
+  h("h4", null, "The teacher"), heat(teacher, volumes, strengths),
+  h("h4", null, "The model"), heat(model, volumes, strengths),
+];
+
+const shade = (share) => ({
+  background: `color-mix(in oklab, var(--learning) ${Math.round(share * 100)}%, var(--raised))`,
+  color: share > 0.73 ? "var(--bg)" : share ? "var(--ink)" : "var(--dim)",
+});

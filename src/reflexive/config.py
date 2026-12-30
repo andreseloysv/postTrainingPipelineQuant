@@ -134,7 +134,8 @@ class Config:
     def __post_init__(self):
         if self.rl.learn_from not in ("answers", "orders"):
             raise ValueError(f"unknown learn_from {self.rl.learn_from!r}; use answers or orders")
-        if self.rl.learn_from == "orders" and (self.rl.cover <= 0 or self.rl.kl_weight <= 0 and not self.rl.teacher):
+        charged = self.rl.kl_weight > 0 or self.rl.kl_weight == 0 and self.rl.teacher
+        if self.rl.learn_from == "orders" and (self.rl.cover <= 0 or not charged):
             raise ValueError("learning from every order needs kl_weight and cover above 0, only a teacher can do without kl_weight")
         steps = 1 / self.rl.size_step if self.rl.size_step > 0 else 0
         if round(steps) not in (4, 20, 100) or abs(steps - round(steps)) > 1e-9:

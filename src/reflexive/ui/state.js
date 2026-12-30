@@ -107,6 +107,9 @@ const average = (rewards, policy) => rewards.reduce((sum, reward, k) => sum + re
 /** How many orders the verifier grades. The page draws 49 of them, or as many ranges of sizes where the list is longer. */
 export const graded = (run) => run.graded ?? run.orders.length;
 
+/** How many windows a teacher has replayed before the model learns from it, 0 without one. */
+export const taught = (run) => run?.config.rl.teacher ?? 0;
+
 /** What stands out in a window: the best order and the one the policy would place in an exam, each with its reward and
  *  its cell on the board. And what the policy would earn there on average. */
 export function standouts(window, run) {
@@ -166,6 +169,32 @@ export function caution({ run, evals, markets }) {
     rows.push({ step, traps: count(seen.traps), real: count(seen.real), noise: count(seen.noise) });
   }
   return rows;
+}
+
+/** What the model did in its last exam next to its teacher, that is what a perfect copy of the lesson would do there. For
+ *  every strategy that trades: in which share of the windows it is chosen, by volume (rows) and by the strength of the
+ *  signal that it goes by (columns), `null` where no window is like that. Without a teacher there is nothing to compare. */
+export function sideBySide({ run, markets, evals }) {
+  const exam = evals.findLast((e) => e.taught);
+  if (!exam) return null;
+  const { place, trap } = markets.find((m) => m.generation === exam.generation).windows;
+  const teacher = place.map((p) => exam.taught[p]);
+  const steps = [0, 1, 2, 3, 4];
+  const fact = (p, k) => Math.floor(p / 5 ** (3 - k)) % 5; // a combination of words is a number with one digit per fact
+  const map = (choices, k) => steps.map((volume) => steps.map((strength) => {
+    const here = choices.filter((_, i) => fact(place[i], 3) === volume && fact(place[i], k) === strength);
+    return here.length ? here.filter((choice) => choice === k).length / here.length : null;
+  }));
+  const short = (phrase) => phrase.replace(/\b(trend|moves|are|volume|volatility)\b/g, "").replace(/\s+/g, " ").trim();
+  const names = run.words.map((phrases) => phrases.map(short));
+  return {
+    exam,
+    trapped: trap?.some(Boolean),
+    same: teacher.filter((choice, i) => choice === exam.choices[i]).length / place.length,
+    maps: ["Momentum, by trend and volume", "Reversion, by kind of moves and volume", "Breakout, by volatility and volume"].map((title, k) => ({
+      title, teacher: map(teacher, k), model: map(exam.choices, k), strengths: names[k], volumes: names[3],
+    })),
+  };
 }
 
 /** Every market so far, with the policy that keeps learning at its last exam there, and the first

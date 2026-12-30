@@ -220,6 +220,20 @@ details .scroll {
   outline: 1px solid var(--hair-strong);
   outline-offset: -4px;
 }
+.heat :is(thead, tbody) th {
+  font-size: var(--small);
+  line-height: 1.25;
+}
+.heat thead td {
+  width: 4.25rem; /* the longest name of a row */
+}
+.heat thead th {
+  padding: 0 2px var(--space-2xs);
+  vertical-align: bottom;
+}
+.heat tbody td {
+  font-size: var(--small);
+}
 .board {
   min-width: 640px;
 }

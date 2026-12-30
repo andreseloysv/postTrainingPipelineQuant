@@ -115,13 +115,21 @@ def test_the_loop_learns_from_a_teacher(tmp_path):
     assert twins and all(rows[0] == row for rows in twins for row in rows), "what reads alike is taught alike"
     assert of["eval"][0]["score"] < 0 < of["eval"][-1]["score"]
     assert {event["aim"]["charge"] for event in of["orders"]} == {0.0}
-    # The page draws a map of all combinations of words: what the teacher would do, and what the model did in the exam.
+    # The page draws maps of all combinations of words: what a perfect copy of the lesson would do, and what the model did.
     words = of["started"][0]["words"]
     for task, place in zip(ArenaForge(config, MarketParams()).held_out(64), of["market"][0]["windows"]["place"], strict=True):
         assert task.words == tuple(phrases[place // 5 ** (3 - k) % 5] for k, phrases in enumerate(words))
-    for exam in of["eval"]:
-        assert exam["teacher"] > 0, "a yardstick next to every exam"
-        assert len(exam["taught"]) == 625 and set(exam["taught"]) <= {0, 1, 2, 3}
+    start, *later = of["eval"]
+    assert "taught" not in start, "it draws its answers by lot, so there is nothing to compare"
+    assert all(len(exam["taught"]) == 625 and set(exam["taught"]) == {0, 1, 2, 3} for exam in later)
+    # An exam takes the likeliest strategy first. That is not always the one of the best order: a strategy with one good
+    # size and many bad ones is less likely than staying out.
+    known, cover = pipeline._corrected(pipeline.teacher.everywhere()), pipeline._aim().cover
+    likely = BOARD.prior[:, None] * np.exp(known / cover)
+    copied = np.array([part.sum(axis=0) for part in np.split(likely, [16, 32, 48])]).argmax(axis=0)
+    now = pipeline._taught()
+    assert now["taught"] == copied.tolist() != [BOARD.orders[k].strategy for k in known.argmax(axis=0)]
+    assert 0 < now["teacher"] < now["within_reach"]
 
 
 def test_settings_for_a_teacher_are_checked():
@@ -129,5 +137,7 @@ def test_settings_for_a_teacher_are_checked():
         Config(rl=RL(teacher=1000))
     with pytest.raises(ValueError, match="only a teacher can do without kl_weight"):
         Config(rl=RL(learn_from="orders", kl_weight=0.0))
+    with pytest.raises(ValueError, match="only a teacher can do without kl_weight"):
+        Config(rl=RL(learn_from="orders", teacher=1000, kl_weight=-0.1))
     with pytest.raises(ValueError, match="cover above 0"):
         Config(rl=RL(learn_from="orders", teacher=1000, cover=0.0))

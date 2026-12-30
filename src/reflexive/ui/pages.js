@@ -1,6 +1,6 @@
-import { BarChart, board, DotPlot, LineChart, legend, matrix, spark } from "./charts.js";
+import { BarChart, board, DotPlot, facing, LineChart, legend, matrix, spark } from "./charts.js";
 import { h, mean, minus, orderText, part, percent, plain, say, signed, svg, table, whole } from "./dom.js";
-import { captured, caution, era, graded, rivals, standouts } from "./state.js";
+import { captured, caution, era, graded, rivals, sideBySide, standouts, taught } from "./state.js";
 
 export const STATIONS = [
   ["overview", "Overview"],
@@ -22,6 +22,11 @@ const quiet = (...text) => h("p", { class: "quiet" }, text);
 
 /** What the market offered over time, as dashed steps: [[step, value], ...]. */
 const limits = (state, key) => state.markets.filter((m) => m[key] !== null).map((m) => [m.step, m[key]]);
+/** The same for the teacher: what a perfect copy of the lesson would earn in the exam, for the last one in each market. */
+const teachers = ({ markets, evals }) => markets.flatMap(({ step, generation }) => {
+  const exam = evals.findLast((e) => e.generation === generation && e.teacher !== undefined);
+  return exam ? [[step, exam.teacher]] : [];
+});
 const promotions = (state) => state.promotions.map((p) => ({ x: p.step, name: era(p.generation, state.market.calendar) }));
 
 /** Reward per exam against what the market allowed at that time. */
@@ -39,6 +44,7 @@ function rewardCurve(ctx, height) {
         series: [{ name: "policy", color: LEARNING, points: exams.map((e) => [e.step, e.score]) }],
         references: [
           { name: "best possible", points: limits(state, "oracle") },
+          { name: "its teacher", points: teachers(state) },
           { name: "one fixed rule", points: limits(state, "fixed") },
         ].filter((line) => line.points.length),
         flags: promotions(state),
@@ -303,15 +309,17 @@ const views = {
     const chances = part({ class: "scroll" });
     const pull = part();
     const windows = part({ class: "scroll" });
-    const [earned, wanted] = [h("span"), h("span")];
+    const [worth, earned, wanted] = [document.createTextNode(""), h("span"), h("span")];
     const gap = missingCosts();
     return {
       title: "Orders",
-      lead: ({ run }) => `The verifier trades all ${whole(graded(run))} orders of a list on the hidden future of every window. The model says how likely it is to place each one and learns from the whole table. It writes nothing until the next exam.`,
+      lead: ({ run }) => taught(run)
+        ? `When a market opens, a processor replays ${whole(taught(run))} of its windows and notes what all ${whole(graded(run))} orders of a list earn. That is the teacher. It knows what each order is worth on average where the prompt reads the same, and the model learns that. It writes nothing until the next exam.`
+        : `The verifier trades all ${whole(graded(run))} orders of a list on the hidden future of every window. The model says how likely it is to place each one and learns from the whole table. It writes nothing until the next exam.`,
       missing: ({ tasks }) => !tasks && "The first orders are graded when training starts.",
       body: [
         h("section", { class: "main" }, heading,
-          h("h4", null, "What each order would have earned", earned), rewards.node,
+          h("h4", null, worth, earned), rewards.node,
           h("h4", null, "How likely the model is to place it", wanted), chances.node),
         section("side", "What it learns from this window", pull.node),
         ...gap.nodes,
@@ -324,6 +332,7 @@ const views = {
         const revealed = Boolean(orders);
         const { best, own } = window ? standouts(window, run) : {};
         const each = graded(run) / run.orders.length > 2 && Math.round(graded(run) / run.orders.length);
+        worth.data = taught(run) ? "What each order earns on average" : "What each order would have earned";
         earned.textContent = each ? `every cell holds ${each} sizes and shows the best, the best order is outlined` : "the best one is outlined";
         wanted.textContent = each ? "all sizes of a cell together, outlined: what it would place in an exam" : "outlined: what it would place in an exam";
         heading.textContent = `Window ${i + 1}${revealed && tasks[i].regime ? `, ${windowName(tasks[i], i, true)}` : ""}`;
@@ -380,6 +389,7 @@ const views = {
       small("luck", "Luck", "How much of the difference between rewards comes from the windows, not from the decisions. Comparing within a window removes it.", percent),
       small("grad_norm", "Gradient norm", "Size of one update before it is clipped."),
     ];
+    const maps = compared();
     const steps = part({ class: "scroll" });
     const gap = quiet();
     const layers = new BarChart({ height: 220, label: "How far training has moved each layer", format: percent });
@@ -393,12 +403,15 @@ const views = {
         ? `Warm start, where the model only learns the format of an answer: batch ${warmup.done} of ${warmup.total}, loss ${plain(warmup.loss)}.`
         : "Training has not started yet."),
       body: [
+        ...maps.nodes,
         ...curves.map((c) => c.node),
         section("main", "The last steps", steps.node, gap),
         section("side", "How far each layer has moved", layers.node, untouched),
       ],
-      update({ run, train }) {
+      update(state) {
+        const { run, train } = state;
         const last = train.at(-1);
+        maps.update(state);
         gap.textContent = run.orders
           ? "Nothing is written in training. The model reads all orders as one tree of words, and one pass says how likely each of them is."
           : run.language_model ? "The sampler gap compares the model that answers with the one that learns. It has to stay near zero." : "";
@@ -433,9 +446,10 @@ const views = {
     const history = part({ class: "scroll" });
     const careful = new LineChart({ height: 260, label: "Share of the traps and of the real setups in which the policy stays out", onPick: ctx.toStep, names: 148, format: percent });
     const kinds = part();
+    const hint = quiet();
     const traps = [
       h("section", { class: "main", id: "traps" }, h("h3", null, "Does it see the traps?"), careful.node),
-      section("side", "Where it stays out", kinds.node, quiet("A trap looks like a real setup and turns against the trade. Only fading volume gives it away, and nothing tells the policy so.")),
+      section("side", "Where it stays out", kinds.node, hint),
     ];
     return {
       title: "Promotion gate",
@@ -456,6 +470,7 @@ const views = {
         first.hidden = gates.slice(0, -1).some((g) => g.passed);
         const met = caution(state);
         traps.forEach((node) => (node.hidden = !met.length));
+        say(hint, `A trap looks like a real setup and turns against the trade. ${unmarked(state.run)}`);
         if (met.length) {
           const line = (kind) => met.map((row) => [row.step, row[kind].out]);
           careful.update({
@@ -517,6 +532,10 @@ const views = {
   },
 };
 
+/** How a policy can find out about the traps. */
+export const unmarked = (run) => (taught(run)
+  ? "Only fading volume gives it away. Nobody told the teacher so, it shows in the averages."
+  : "Only fading volume gives it away, and nothing tells the policy so.");
 const windowName = (task, i, revealed) => {
   if (!revealed) return `Window ${i + 1}`;
   return task.regime ? (task.trap ? `${task.regime}, trap` : task.regime) : task.label.split(",")[0];
@@ -595,6 +614,35 @@ function judged({ episodes, run }, i, j, ctx) {
   ];
 }
 
+/** Two maps for every strategy: how often its teacher would trade it in the last exam, and how often the model did. */
+function compared() {
+  const summary = quiet();
+  const strategies = [0, 1, 2].map(() => ({ title: h("h3"), maps: part() }));
+  const nodes = [
+    section(null, "Does it trade as its teacher would?", summary),
+    ...strategies.map(({ title, maps }) => section("third", null, title, maps.node)),
+  ];
+  return {
+    nodes,
+    update(state) {
+      const seen = sideBySide(state);
+      nodes.forEach((node) => { node.hidden = !seen; });
+      if (!seen) return;
+      const { exam, same, trapped } = seen;
+      const does = exam.label === "after adaptation"
+        ? "The market has just moved on, and the model has learned nothing there yet. It decides like its new teacher"
+        : `At step ${exam.step} the model decides like its teacher`;
+      say(summary, `${does} in ${percent(same)} of the unseen windows and earns ${signed(exam.score, 3)}, where a perfect copy of the lesson would earn ${signed(exam.teacher, 3)}. The maps show how often each strategy is traded. ${trapped
+        ? "Some setups are traps by now, and only low volume gives them away. The top rows show who has noticed."
+        : ""}`);
+      seen.maps.forEach((one, k) => {
+        say(strategies[k].title, one.title);
+        strategies[k].maps.show([exam], () => facing(one));
+      });
+    },
+  };
+}
+
 /** What a replay cannot know, because the market it replays never saw the order: per strategy the cost that real orders
  *  have shown so far, by size, next to the true one. And the real orders themselves. */
 function missingCosts() {
@@ -631,20 +679,31 @@ function missingCosts() {
   };
 }
 
-/** Per strategy: how likely it is now, and the two best policies for this window alone that it is pulled towards. */
-function pulled({ rewards, policy, pays, stays }, { charge, cover }, { orders, strategies, config }) {
+/** Per strategy: how likely it is now, and the policies that it is pulled towards: what a teacher would do here, or the
+ *  two best ones for this window alone. */
+function pulled({ rewards, policy, pays, stays }, { charge, cover }, run) {
+  const { orders, strategies, config } = run;
+  const name = (strategy) => (strategy === "flat" ? "flat, stay out" : strategy);
   const of = (name) => orders.map((_, k) => k).filter((k) => orders[k].strategy === name);
+  const share = (all) => strategies.map((name) => of(name).reduce((sum, k) => sum + all[k], 0));
+  if (charge === 0) {
+    const model = share(policy);
+    return [
+      table(["Strategy", "The model", "The teacher"], strategies.map((strategy, k) => [name(strategy), percent(model[k]), percent(stays[k])])),
+      quiet("The model is asked how likely it is to place each order, and moves towards the column on the right. The teacher places an order more often the more it earns on average where the prompt reads the same. Two windows can read the same and still pay differently, and that is averaged out before the model learns."),
+      quiet(`An order without is_done fails, and the model has to find that out as well. Leaving the undecided start costs the teacher ${plain(cover, 3)} per nat. That is little, because its averages hold hardly any luck that a model could fall for.`),
+    ];
+  }
   const prior = orders.map(({ strategy }) => 1 / strategies.length / of(strategy).length);
   const best = (price) => {
     const weight = rewards.map((reward, k) => prior[k] * Math.exp(reward / price));
     const all = weight.reduce((a, b) => a + b);
     return weight.map((w) => w / all);
   };
-  const share = (all) => strategies.map((name) => of(name).reduce((sum, k) => sum + all[k], 0));
   const columns = [share(policy), pays ?? share(best(charge)), stays ?? share(best(cover))];
   return [
-    table(["Strategy", "The model", "Pays here", "Stays in play"], strategies.map((name, k) => [
-      name === "flat" ? "flat, stay out" : name, ...columns.map((column) => percent(column[k])),
+    table(["Strategy", "The model", "Pays here", "Stays in play"], strategies.map((strategy, k) => [
+      name(strategy), ...columns.map((column) => percent(column[k])),
     ])),
     quiet("The model is pulled towards both columns on the right, half and half. “Pays here” asks what would earn most. “Stays in play” is more patient: it keeps every strategy that was right in some window, so that none is lost before the model has learned when to use it."),
     quiet(`An order without is_done fails, and the model has to find that out as well. Leaving the undecided start costs ${plain(charge)} per nat in the first column and ${plain(cover)} in the second.${config.rl.relative ? " Both prices follow what the best orders earn in this market, so a harder market does not make the model give up." : ""}`),

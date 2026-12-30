@@ -25,7 +25,7 @@ from reflexive.rl.grpo import advantages, drawn, informative, luck_share, softma
 from reflexive.rl.orders import BOARD, lesson, order_list, placed, summary
 from reflexive.rl.rollout import judge, run_episodes
 from reflexive.rl.teacher import Teacher, places
-from reflexive.rl.tree import Aim, Lesson, targets
+from reflexive.rl.tree import Aim, Choice, Lesson, targets
 from reflexive.rl.warmup import demonstrations
 from reflexive.store import Store
 
@@ -78,6 +78,7 @@ class Pipeline:
         self._averaged = 0  # how many steps are in that average
         self._first_oracle: float | None = None
         self._frozen = None  # the first champion, never trained again
+        self._routes = None  # the decisions that lead to each order of the list, one word after the other
 
     # plumbing -------------------------------------------------------------------------------
 
@@ -144,7 +145,7 @@ class Pipeline:
         # is an accident. One run "finished" 92% of its orders that way, the next one 0%.
         report = evaluate(self.policy, self.held_out, self.config, temperature=self.config.rl.temperature)
         self.champion_rewards = report.rewards
-        self._report("start", report, **self._taught())
+        self._report("start", report)
 
     def _open_market(self) -> None:
         arena = self.config.market.source == "arena"
@@ -237,6 +238,7 @@ class Pipeline:
             began = time.perf_counter()
             rng = np.random.default_rng([self.config.seed, self.params.generation, self.step, 5])
             lessons = [lesson(self.policy, task, self.listed, row, rng) for task, row in zip(tasks, rewards, strict=True)]
+            self._routes = lessons[0].tree.routes[0]
             aim = self._aim()
             for epoch in range(rl.epochs):
                 metrics, now = self.policy.learn(lessons, aim)
@@ -460,14 +462,21 @@ class Pipeline:
             self._promote(report)
 
     def _taught(self) -> dict:
-        """What the teacher would trade for every combination of words, and what its best orders would earn in the exam.
-        Only the page shows this, no decision depends on it."""
+        """How far a lesson can lead: the strategy that a perfect copy of it would trade in an exam for every combination of
+        words, and what such a copy would earn in this one. It leaves out what hardly pays, because of the charge. So
+        the best orders for all these words would earn a little more. Only the page shows this, no decision depends on it."""
         if self.teacher is None:
             return {}
-        best = self._corrected(self.teacher.everywhere()).argmax(axis=0)
-        here = best[places(self.held_out)]
-        earned = grade(self.held_out, self.listed.orders, self.config).rewards[here, np.arange(len(here))]
-        return {"teacher": earned.mean(), "taught": [self.listed.orders[k].strategy for k in best]}
+        known, aim, here = self._corrected(self.teacher.everywhere()), self._aim(), places(self.held_out)
+        rewards = grade(self.held_out, self.listed.orders, self.config).rewards
+        earns = lambda orders: rewards[orders[here], np.arange(len(here))].mean()  # noqa: E731
+        wanted = [np.exp(targets(Choice((), each, self.listed.prior), aim)[1]) for each in known.T]
+        copied = np.array([placed(self._routes, policy) for policy in wanted])
+        return {
+            "taught": [self.listed.orders[k].strategy for k in copied],
+            "teacher": earns(copied),
+            "within_reach": earns(known.argmax(axis=0)),
+        }
 
     def _promote(self, report: Report) -> None:
         with self._stage("league"):
