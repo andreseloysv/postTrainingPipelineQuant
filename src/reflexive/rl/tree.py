@@ -28,8 +28,13 @@ class Choice:
 class Aim:
     """What the policy should make of a choice; see `choice_loss`."""
 
-    charge: float  # reward that one nat of distance from the prior costs
+    charge: float  # reward that one nat of distance from the prior costs; 0 leaves this half of the lesson out
     cover: float  # the same for the part that keeps every good reply in play
+
+    @property
+    def first(self) -> float:
+        """Weight of the first half, the one with `charge`."""
+        return 0.5 if self.charge else 0.0
 
 
 @dataclass(frozen=True)
@@ -152,13 +157,13 @@ class Lesson:
 
 def targets(choice: Choice, aim: Aim) -> tuple[np.ndarray, np.ndarray]:
     """Log-probabilities of the best policy for this context alone, p* ~ prior * exp(reward / charge), with
-    either charge."""
+    either charge. A half that is left out has the target of the other one."""
 
     def best(charge: float) -> np.ndarray:
         value = np.log(choice.prior) + choice.rewards / charge
         return value - np.logaddexp.reduce(value)
 
-    return best(aim.charge), best(aim.cover)
+    return best(aim.charge or aim.cover), best(aim.cover)
 
 
 def choice_loss(logp: np.ndarray, choice: Choice, aim: Aim) -> tuple[float, np.ndarray]:
@@ -171,11 +176,14 @@ def choice_loss(logp: np.ndarray, choice: Choice, aim: Aim) -> tuple[float, np.n
                  learned to see when it pays.
     KL(p* || p)  What would have been right here? With its own, higher charge `cover`. It never lets go of a
                  reply that is right somewhere, but alone it follows every accident of the future.
+
+    With a teacher there are no accidents in the rewards, and the second question is enough. The first one would even
+    be in the way: its gradient fades where p is small, so a policy that is sure of itself hardly changes its mind.
     """
     average, cover = targets(choice, aim)
-    p, right = np.exp(logp), np.exp(cover)
-    loss = 0.5 * (p * (logp - average)).sum() + 0.5 * (right * (cover - logp)).sum()
-    return float(loss), 0.5 * (p * (logp - average + 1) - right)
+    p, right, first = np.exp(logp), np.exp(cover), aim.first
+    loss = first * (p * (logp - average)).sum() + (1 - first) * (right * (cover - logp)).sum()
+    return float(loss), first * p * (logp - average + 1) - (1 - first) * right
 
 
 @dataclass
@@ -210,16 +218,17 @@ def lesson_loss(tree: Tree, logits: Callable[[int], np.ndarray], aim: Aim) -> Le
         lost += split.weight * (np.logaddexp.reduce(z) - np.logaddexp.reduce(allowed))
         add(split.node, split.weight * (_softmax(z) - _softmax(allowed)))
     logp = [np.array([sum(among[s][o] for s, o in route) for route in routes]) for routes in tree.routes]
+    pulls = [np.zeros(len(split.options)) for split in tree.splits]
     for choice, routes, seen in zip(tree.choices, tree.routes, logp, strict=True):
         part, pull = choice_loss(seen, choice, aim)
         loss += part
         for route, g in zip(routes, pull, strict=True):
             for s, o in route:
-                split = tree.splits[s]
-                towards = np.zeros(len(logits(split.node)))
-                towards[split.options] = -np.exp(among[s])
-                towards[split.options[o]] += 1
-                add(split.node, g * towards)
+                pulls[s][o] += g
+    for split, own, pull in zip(tree.splits, among, pulls, strict=True):
+        towards = np.zeros(len(logits(split.node)))
+        towards[split.options] = pull - pull.sum() * np.exp(own)
+        add(split.node, towards)
     return Learned(loss + lost, lost, logp, gradients)
 
 

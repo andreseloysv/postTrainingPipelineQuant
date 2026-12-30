@@ -36,6 +36,7 @@ packages = ["src/reflexive"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["benchmarks"]
 addopts = "--tb=short"
 markers = ["gpu: needs Apple Silicon and the downloaded model"]
 

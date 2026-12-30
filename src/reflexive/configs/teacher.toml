@@ -1,0 +1,36 @@
+name = "Qwen3 0.6B, with a teacher"
+says = "The market of the run above. But first a processor replays 48,000 windows and works out what every order earns on average where the prompt says the same. The model learns that instead of the results of single windows."
+backend = "mlx"
+seed = 12
+steps = 160
+
+[market]
+futures = 64
+impact = 0.6
+fill_noise = 0.2
+
+[harness]
+max_turns = 2
+
+[rl]
+learn_from = "orders"
+size_step = 0.01
+learn_gap = true
+teacher = 48000
+tasks = 18
+lr = 3e-4
+ramp = 10
+relative = true
+# The model copies what the teacher would do. Averages hold no accidents, so half of the lesson is enough, its charge
+# can be small, and the rate does not have to fall towards the end.
+kl_weight = 0.0
+cover = 0.1
+average = 0.9
+
+[warmup]
+demos = 256
+
+[eval]
+every = 40
+tasks = 384
+futures = 16

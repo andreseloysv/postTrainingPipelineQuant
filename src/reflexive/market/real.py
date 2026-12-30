@@ -130,7 +130,8 @@ class RealForge:
         where = [(c, slice(t - HISTORY, t)) for c, t in zip(coins, times, strict=True)]
         return np.stack([self._returns[w] for w in where]), np.stack([self._volume[w] for w in where])
 
-    def train(self, step: int, n: int) -> list[Task]:
+    def train(self, step: int, n: int, futures: int | None = None) -> list[Task]:
+        """Every moment has happened once, so there is one future, whatever is asked for."""
         rng = self._stream(1, step)
         coins, times = self._draw(rng, n)
         lost_rule = rng.random(n) < self.config.harness.compacted_rate

@@ -105,6 +105,7 @@ def arrays(batch: Sequence[Lesson], shared: int, aim: Aim) -> dict[str, mx.array
         "routes": mx.array([[*(most * s + o for s, o in r), *[none] * (longest - len(r))] for r in routes]),
         "average": mx.array(average, mx.float32),
         "cover": mx.array(cover, mx.float32),
+        "first": mx.array(aim.first, mx.float32),
     }
 
 
@@ -131,4 +132,4 @@ def loss(logp: mx.array, lost: mx.array, a: dict[str, mx.array]) -> mx.array:
     """The sum of `lesson_loss` over all lessons; `tests/test_tree.py` compares the two."""
     average = mx.exp(logp) * (logp - a["average"])
     cover = mx.exp(a["cover"]) * (a["cover"] - logp)
-    return 0.5 * (average + cover).sum() + lost
+    return (a["first"] * average + (1 - a["first"]) * cover).sum() + lost

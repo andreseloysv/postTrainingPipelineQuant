@@ -44,7 +44,8 @@ class Task:
 class Forge(Protocol):
     generation: int
 
-    def train(self, step: int, n: int) -> list[Task]: ...
+    def train(self, step: int, n: int, futures: int | None = None) -> list[Task]:
+        """Training windows. `futures` asks for another number of them per window than the settings, where that is possible."""
 
     def held_out(self, n: int) -> list[Task]: ...
 
@@ -72,12 +73,12 @@ class ArenaForge:
     def _stream(self, *key: int) -> np.random.Generator:
         return np.random.default_rng([self.config.seed, self.generation, *key])
 
-    def train(self, step: int, n: int) -> list[Task]:
+    def train(self, step: int, n: int, futures: int | None = None) -> list[Task]:
         rng = self._stream(1, step)
         # One window per regime when possible: fewer lucky batches, steadier gradients.
         regimes = np.concatenate([rng.permutation(len(REGIMES)) for _ in range(-(-n // len(REGIMES)))])[:n]
         lost_rule = rng.random(n) < self.config.harness.compacted_rate
-        name, futures = f"g{self.generation}-s{step}", self.config.market.futures
+        name, futures = f"g{self.generation}-s{step}", futures or self.config.market.futures
         return self._tasks(rng, regimes, futures, lost_rule, name, self.costs.replayed())
 
     def held_out(self, n: int) -> list[Task]:

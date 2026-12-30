@@ -17,12 +17,14 @@ from reflexive.evals.evaluate import Grades, Report, Yardsticks, evaluate, grade
 from reflexive.evals.gate import decide
 from reflexive.market.arena import REGIMES, MarketParams, adapt
 from reflexive.market.execution import STRATEGIES
+from reflexive.market.features import WORDS
 from reflexive.market.real import EndOfHistory, RealForge
 from reflexive.policy.base import Datum, Loss, Policy
 from reflexive.rl.gap import Gap
 from reflexive.rl.grpo import advantages, drawn, informative, luck_share, softmax
 from reflexive.rl.orders import BOARD, lesson, order_list, placed, summary
 from reflexive.rl.rollout import judge, run_episodes
+from reflexive.rl.teacher import Teacher, places
 from reflexive.rl.tree import Aim, Lesson, targets
 from reflexive.rl.warmup import demonstrations
 from reflexive.store import Store
@@ -70,6 +72,7 @@ class Pipeline:
         self.step = 0
         self.listed = order_list(config.rl.size_step)
         self.gap = Gap() if config.rl.learn_gap else None
+        self.teacher: Teacher | None = None  # a new one for every market, if the settings ask for one
         self._warm = None  # the undecided policy that drifting is measured from
         self._average = None  # the policy in training, averaged over its recent steps
         self._averaged = 0  # how many steps are in that average
@@ -129,6 +132,7 @@ class Pipeline:
             prompts={"full": SYSTEM, "compacted": COMPACTED},
             orders=[_order(order) for order in BOARD.orders] if self.config.rl.learn_from == "orders" else None,
             graded=len(self.listed),
+            words=list(WORDS.values()),
         )
         self._open_market()
         if self.policy.is_language_model:
@@ -140,7 +144,7 @@ class Pipeline:
         # is an accident. One run "finished" 92% of its orders that way, the next one 0%.
         report = evaluate(self.policy, self.held_out, self.config, temperature=self.config.rl.temperature)
         self.champion_rewards = report.rewards
-        self._report("start", report)
+        self._report("start", report, **self._taught())
 
     def _open_market(self) -> None:
         arena = self.config.market.source == "arena"
@@ -151,6 +155,8 @@ class Pipeline:
             self.marks: Yardsticks = yardsticks(choose_on, self.held_out, self.listed, self.config)
             if self.config.rl.relative:
                 self._sample = grade(choose_on, self.listed.orders, self.config)
+            if self.config.rl.teacher:
+                self.teacher = Teacher(self.forge, self.listed, self.config)
             if self.gap:
                 self._shown = grade(choose_on, BOARD.orders, self.config)
                 real = grade(choose_on, BOARD.orders, self.config, self.forge.costs)
@@ -173,6 +179,7 @@ class Pipeline:
                     "label": [task.label for task in self.held_out],
                     "best": self.marks.best_rewards,
                     "fixed": self.marks.fixed_rewards,
+                    "place": places(self.held_out) if self.teacher else None,
                 },
                 calendar=self.forge.calendar(),
             )
@@ -220,10 +227,12 @@ class Pipeline:
             self._learn_from_answers(tasks)
 
     def _learn_from_orders(self, tasks: list[Task]) -> None:
-        """Every order of the list is graded on every window, and nothing has to be written."""
+        """Every order of the list is graded in every window, by its own future or by the teacher. Nothing has to be
+        written."""
         rl = self.config.rl
         with self._stage("verify"):
-            rewards = self._corrected(grade(tasks, self.listed.orders, self.config)).T
+            known = self.teacher.grades(tasks) if self.teacher else grade(tasks, self.listed.orders, self.config)
+            rewards = self._corrected(known).T
         with self._stage("train"):
             began = time.perf_counter()
             rng = np.random.default_rng([self.config.seed, self.params.generation, self.step, 5])
@@ -445,10 +454,20 @@ class Pipeline:
             exam = self.forge.exam(self.held_out)
             looks = self.store.look(self.run_id, exam, self.step, report.score, report.sharpe)
             decision = decide(report, self.champion_rewards, self.marks.fixed_rewards, looks, drift, self.config.eval)
-            self._report("checkpoint", report, looks=looks)
+            self._report("checkpoint", report, looks=looks, **self._taught())
             self._emit("gate", **decision.to_dict())
         if decision.passed:
             self._promote(report)
+
+    def _taught(self) -> dict:
+        """What the teacher would trade for every combination of words, and what its best orders would earn in the exam.
+        Only the page shows this, no decision depends on it."""
+        if self.teacher is None:
+            return {}
+        best = self._corrected(self.teacher.everywhere()).argmax(axis=0)
+        here = best[places(self.held_out)]
+        earned = grade(self.held_out, self.listed.orders, self.config).rewards[here, np.arange(len(here))]
+        return {"teacher": earned.mean(), "taught": [self.listed.orders[k].strategy for k in best]}
 
     def _promote(self, report: Report) -> None:
         with self._stage("league"):
@@ -476,7 +495,7 @@ class Pipeline:
         self._open_market()
         after = evaluate(self.policy, self.held_out, self.config)
         self.champion_rewards = after.rewards
-        self._report("after adaptation", after, before=report.score)
+        self._report("after adaptation", after, before=report.score, **self._taught())
         self._compare_with_frozen(after)
 
     def _compare_with_frozen(self, current: Report) -> None:

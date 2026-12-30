@@ -62,7 +62,8 @@ class RL:
     # Charge per nat of KL to the warm start. The warm start is undecided on purpose, so this works as
     # an entropy bonus on the decisions. Without it the policy settles on one strategy for everything.
     kl_weight: float = 0.05
-    # Only for "orders": the same charge for the half of the signal that keeps every good order in play.
+    # Only for "orders": the same charge for the half of the signal that keeps every good order in play. With a teacher
+    # this half is enough, and kl_weight = 0 leaves the other one out.
     cover: float = 0.3
     # Only for "orders": count both charges in what the best order of a window earns on average in the training
     # windows of the current market. A harder market pays less. With a fixed charge being undecided gets cheaper
@@ -73,6 +74,9 @@ class RL:
     size_step: float = 0.25
     # Only for "orders": place one real order per window and learn from it what the replay gets wrong; see rl/gap.py
     learn_gap: bool = False
+    # Only for "orders": replay this many windows whenever a market opens, and teach what every order earns there on average
+    # where the prompt says the same. With 0 every window teaches its own results. See rl/teacher.py
+    teacher: int = 0
     clip_low: float = 0.8
     clip_high: float = 1.28  # DAPO: more room upwards keeps rare good answers alive
     epochs: int = 1
@@ -130,13 +134,15 @@ class Config:
     def __post_init__(self):
         if self.rl.learn_from not in ("answers", "orders"):
             raise ValueError(f"unknown learn_from {self.rl.learn_from!r}; use answers or orders")
-        if self.rl.learn_from == "orders" and min(self.rl.kl_weight, self.rl.cover) <= 0:
-            raise ValueError("learning from every order needs kl_weight and cover above 0")
+        if self.rl.learn_from == "orders" and (self.rl.cover <= 0 or self.rl.kl_weight <= 0 and not self.rl.teacher):
+            raise ValueError("learning from every order needs kl_weight and cover above 0, only a teacher can do without kl_weight")
         steps = 1 / self.rl.size_step if self.rl.size_step > 0 else 0
         if round(steps) not in (4, 20, 100) or abs(steps - round(steps)) > 1e-9:
             raise ValueError("size_step must be 0.25, 0.05 or 0.01")
         if self.rl.learn_gap and self.rl.learn_from != "orders":
             raise ValueError("learning the gap corrects the grades of a whole list, it needs learn_from = orders")
+        if self.rl.teacher and self.rl.learn_from != "orders":
+            raise ValueError("a teacher grades the orders of a list, it needs learn_from = orders")
         if self.market.source == "real" and (self.rl.learn_gap or self.market.impact or self.market.fill_noise):
             raise ValueError("recorded prices hold no orders of your own: impact, fill_noise and learn_gap need the arena")
         if self.rl.relative and self.rl.learn_from != "orders":

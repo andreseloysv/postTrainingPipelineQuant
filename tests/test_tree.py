@@ -16,6 +16,7 @@ from reflexive.rl.tree import Aim, Choice, Lesson, Tree, choice_loss, lesson_los
 from reflexive.rl.warmup import call_text
 
 AIM = Aim(charge=0.1, cover=0.3)
+COPY = Aim(charge=0.0, cover=0.1)  # with a teacher
 
 
 @pytest.fixture(scope="module")
@@ -51,14 +52,27 @@ def test_a_choice_pulls_towards_both_targets():
     np.testing.assert_allclose(pull, 0, atol=1e-12, err_msg="nothing is left to learn at the best policy")
 
 
-def test_the_gradient_of_a_choice_is_right():
+@pytest.mark.parametrize("aim", [AIM, COPY])
+def test_the_gradient_of_a_choice_is_right(aim):
     rng = np.random.default_rng(0)
     choice = Choice([[i] for i in range(5)], rng.normal(0, 0.4, 5), rng.dirichlet(np.ones(5)))
     logp = np.log(rng.dirichlet(np.ones(5)))
-    _, pull = choice_loss(logp, choice, AIM)
+    _, pull = choice_loss(logp, choice, aim)
     for i, step in enumerate(np.eye(5) * 1e-6):
-        up, down = (choice_loss(logp + s, choice, AIM)[0] for s in (step, -step))
+        up, down = (choice_loss(logp + s, choice, aim)[0] for s in (step, -step))
         assert pull[i] == pytest.approx((up - down) / 2e-6, abs=1e-6)
+
+
+def test_copying_changes_a_mind_that_is_made_up():
+    """The market moved on, and what the policy is certain of has become wrong. Asking what earns most on average no
+    longer moves it much, because the right order is almost never tried. Copying the teacher does."""
+    choice = Choice([[1], [2]], np.array([-0.3, 0.05]), np.array([0.5, 0.5]))
+    logp = np.log(np.array([1 - 1e-6, 1e-6]))
+    towards = lambda aim: choice_loss(logp, choice, aim)[1] @ np.array([-1e-6, 1 - 1e-6])  # noqa: E731  of the right order's logit
+    assert towards(COPY) == pytest.approx(-1, abs=0.05)
+    average, _ = targets(choice, AIM)
+    alone = np.exp(logp) * (logp - average + 1)
+    assert abs(alone @ np.array([-1e-6, 1 - 1e-6])) < 1e-4
 
 
 def test_a_tree_reads_every_shared_word_once():
@@ -86,11 +100,12 @@ def test_a_tree_reads_every_shared_word_once():
     assert not {20, 21, 22} & set(said)
 
 
-def test_the_gradient_of_a_lesson_is_right():
+@pytest.mark.parametrize("aim", [AIM, COPY])
+def test_the_gradient_of_a_lesson_is_right(aim):
     rng = np.random.default_rng(1)
     tree = small_tree(rng)
     logits = {node: rng.normal(size=95) for node in range(len(tree))}
-    learned = lesson_loss(tree, logits.__getitem__, AIM)
+    learned = lesson_loss(tree, logits.__getitem__, aim)
     assert [np.exp(logp).sum() for logp in learned.logp] == pytest.approx([1, 1])
     assert 0 < learned.lost < learned.loss
     for node, gradient in learned.gradients.items():
@@ -98,7 +113,7 @@ def test_the_gradient_of_a_lesson_is_right():
             change = []
             for step in (1e-5, -1e-5):
                 moved = {**logits, node: logits[node] + step * np.eye(95)[word]}
-                change.append(lesson_loss(tree, moved.__getitem__, AIM).loss)
+                change.append(lesson_loss(tree, moved.__getitem__, aim).loss)
             assert gradient[word] == pytest.approx((change[0] - change[1]) / 2e-5, abs=1e-6)
 
 
@@ -188,8 +203,8 @@ def test_the_fast_policy_finds_the_best_order_of_one_window(tasks, rewards):
     assert '"strategy":"reversion","lookback":24,"size":0.5,"is_done":true' in policy.sample([context], 0, 0.0)[0].text
 
 
-@pytest.mark.parametrize("beginning", [40, 0])
-def test_one_pass_of_a_transformer_equals_reading_every_reply_alone(beginning):
+@pytest.mark.parametrize(("beginning", "aim"), [(40, AIM), (0, AIM), (40, COPY)])
+def test_one_pass_of_a_transformer_equals_reading_every_reply_alone(beginning, aim):
     mx = pytest.importorskip("mlx.core")
     import mlx.nn as nn
     from mlx.utils import tree_flatten
@@ -222,7 +237,7 @@ def test_one_pass_of_a_transformer_equals_reading_every_reply_alone(beginning):
         lessons = [Lesson(context, small_tree(rng)) for context in contexts]
 
         rows = [[np.array(row, np.float64) for row in alone(model, x)] for x in lessons]
-        plain = [lesson_loss(x.tree, row.__getitem__, AIM) for x, row in zip(lessons, rows, strict=True)]
+        plain = [lesson_loss(x.tree, row.__getitem__, aim) for x, row in zip(lessons, rows, strict=True)]
 
         def slow(model):
             """Has the gradient of the plain version, handed on from the logits to the weights."""
@@ -235,7 +250,7 @@ def test_one_pass_of_a_transformer_equals_reading_every_reply_alone(beginning):
 
         _, expected = nn.value_and_grad(model, slow)(model)
         mlx_tree.any_position(model)
-        arrays = mlx_tree.arrays(lessons, beginning, AIM)
+        arrays = mlx_tree.arrays(lessons, beginning, aim)
 
         def fast(model):
             logp, lost = mlx_tree.read(model, MLXPolicy._logits, arrays)

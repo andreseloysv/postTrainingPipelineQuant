@@ -16,6 +16,7 @@ uv run python benchmarks/measure.py fills     how many real orders show what the
 uv run python benchmarks/measure.py large     what it costs to trust the replay when orders are large
 uv run python benchmarks/measure.py flatters  how much a replay flatters in an exam, also after a correction
 uv run python benchmarks/measure.py sizes     what a list with more sizes brings
+uv run python benchmarks/measure.py lessons   what changes when a teacher has averaged before the lesson
 uv run python benchmarks/measure.py reader    how much of what its words allow the language model earns
 uv run python benchmarks/measure.py regrade   whether the current gate would decide the recorded exams differently
 uv run python benchmarks/measure.py byhand    how long a rule written by hand keeps up with the language model
@@ -40,6 +41,7 @@ from types import SimpleNamespace
 import numpy as np
 
 import reflexive.pipeline
+from reader import Reader
 from reflexive import configs
 from reflexive.config import RL, Config, Eval, Market, load
 from reflexive.env.harness import BadCall, Episode, Order, describe, parse
@@ -424,8 +426,8 @@ def fills(draws: int = 40, most: int = 6000) -> None:
 class _Informed(ArenaForge):
     """Its replay knows the real costs."""
 
-    def train(self, step: int, n: int) -> list[Task]:
-        return [replace(task, costs=self.costs) for task in super().train(step, n)]
+    def train(self, step: int, n: int, futures: int | None = None) -> list[Task]:
+        return [replace(task, costs=self.costs) for task in super().train(step, n, futures)]
 
 
 TRUST, LEARN, KNOW = "trusts the replay", "learns the gap", "knows the real costs"
@@ -510,6 +512,67 @@ def flatters(seeds: int = 8) -> None:
     for impact, exam in zip(impacts, exams, strict=True):
         off = np.abs(exam[:, 2] - exam[:, 0]).max()
         print(f"{impact:<10}" + "".join(f"{x:>+14.3f}" for x in exam.mean(axis=0)) + f"{off:>42.3f}")
+
+
+LESSONS = {
+    "the results of every window": ("fills", {}),
+    "a teacher, charges as before": ("fills", {"teacher": 48_000}),
+    "a teacher, copied": ("teacher", {}),
+}
+
+
+def _lesson(job: tuple[str, str, int], stay: int = 40, windows: int = 1600) -> list[tuple[float, ...]]:
+    """A stand-in as slow as the language model learns for 40 steps in every market of a recorded run. At the end of each:
+    what it earns, what the best orders of its teacher earn, and in which share of the traps and of the real setups it
+    stays out."""
+    lesson, run, seed = job
+    name, changes = LESSONS[lesson]
+    settings = load(configs.find(name))
+    settings = replace(
+        settings,
+        backend="linear",
+        seed=seed,
+        rl=replace(settings.rl, lr=0.02, **changes),
+        eval=replace(settings.eval, tasks=windows),
+    )
+    markets = [event for _, events in _recorded(run) for event in events if event["type"] == "market"]
+    reflexive.pipeline.make_policy = lambda config: Reader(config.seed, config.rl.size_step)
+    pipeline = Pipeline(settings, Store(":memory:"), Path(tempfile.mkdtemp()))
+    pipeline._prepare()
+    out = []
+    for market in markets:
+        if market["generation"]:
+            pipeline.params = MarketParams(tuple(market["edges"]), tuple(market["traps"]), generation=market["generation"])
+            pipeline._averaged = 0
+            pipeline._open_market()
+        for _ in range(stay):
+            pipeline.step += 1
+            pipeline._train_step()
+        with pipeline._acting_as(pipeline._average):
+            report = evaluate(pipeline.policy, pipeline.held_out, pipeline.config)
+        flat = np.array(report.choices) == STRATEGIES.index("flat")
+        trap = np.array([task.trap for task in pipeline.held_out])
+        real = ~trap & np.array([task.regime != "noise" for task in pipeline.held_out])
+        avoided = flat[trap].mean() if trap.any() else np.nan
+        out.append((report.score, pipeline._taught().get("teacher", np.nan), avoided, flat[real].mean()))
+    return out
+
+
+def lessons(seeds: int = 4) -> None:
+    """The same stand-in, the same markets and exams, three ways to teach it."""
+    runs = ("gap-seed-12", "gap-seed-11")
+    jobs = list(product(LESSONS, runs, range(1, seeds + 1)))
+    with Pool(4) as pool:
+        results = dict(zip(jobs, map(np.array, pool.imap(_lesson, jobs, chunksize=1)), strict=True))
+    for run in runs:
+        print(f"\n{f'the markets of {run}, 40 steps in each':42}{'share of what the best orders of the teacher earn':64}out of traps, trades setups")
+        for lesson in LESSONS:
+            own, table = (np.array([results[way, run, seed] for seed in range(1, seeds + 1)]) for way in (lesson, "a teacher, copied"))
+            share = own[:, :, 0] / table[:, :, 1]
+            each = "".join(f"{x:>7.0%}" for x in share.mean(axis=0))
+            overall = share.mean(axis=1)
+            print(f"{lesson:42}{each}   mean {overall.mean():.0%} ± {overall.std(ddof=1) / seeds**0.5:.0%}".ljust(106)
+                  + f"{own[:, -1, 2].mean():.0%}, {1 - own[:, -1, 3].mean():.0%}")  # fmt: skip
 
 
 def _reader(job: tuple[str, dict, dict], windows: int = 48_000, part: int = 2_000) -> float:
@@ -680,7 +743,7 @@ def rule() -> None:
 
 
 if __name__ == "__main__":
-    learning = (credit, guests, signal, drift, ways, fills, large, flatters, sizes, reader)
+    learning = (credit, guests, signal, drift, ways, fills, large, flatters, sizes, lessons, reader)
     everything = (words, baseline, looks, coins, exam, leak, *learning, regrade, byhand, traps, rule)
     measurements = {f.__name__: f for f in everything}
     if len(sys.argv) != 2 or sys.argv[1] not in measurements:
