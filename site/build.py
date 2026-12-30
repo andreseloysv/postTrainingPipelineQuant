@@ -35,6 +35,7 @@ SHOWN = "qwen3-seed-12-warm.json.gz"  # the run that the page tells about
 AGAIN = "qwen3-seed-11-warm.json.gz"  # the same training with another seed
 OLDER = "qwen3-seed-12.json.gz"  # the first seed, before the warm start wrote one of the answers
 EVERY = "qwen3-seed-12-orders.json.gz", "qwen3-seed-11-orders.json.gz"  # both seeds, with every order graded
+TAUGHT = ("gap-seed-12.json.gz", "teacher-seed-12.json.gz"), ("gap-seed-11.json.gz", "teacher-seed-11.json.gz")  # and with a teacher
 EXAMPLE = {"step": 48, "window": 2}  # its six answers disagree
 LOOP = (279, 281)  # around a promotion
 # img/loop.webp and img/og.jpg show the moment before these steps. Take them again when the steps change.
@@ -323,6 +324,43 @@ def every_order(written: Run, graded: Run) -> str:
     return table([f"Seed {seed}, {written.steps} steps", "Six answers", "Every order"], rows)
 
 
+def with_a_teacher(alone: Run, taught: Run) -> str:
+    """The same seed, taught with the results of single windows and by a teacher that has averaged many."""
+    runs = (alone, taught)
+    lesson = {"name": "", "says": "", "rl": {}}
+    assert alone.config | lesson == taught.config | lesson  # only the lesson is different
+    first, last = ([run.exams()[k] for run in runs] for k in (0, -1))
+    assert first[0]["step"] == first[1]["step"] and not any(exam["generation"] for exam in first)
+    best = lambda run, exam: next(m["oracle"] for m in run.of("market") if m["generation"] == exam["generation"])  # noqa: E731
+    possible = [best(run, exam) for run, exam in zip(runs, last, strict=True)]
+    rows = [
+        [f"Exam at step {first[0]['step']}, same windows", *(signed(exam["score"]) for exam in first)],
+        ["Promotions", *(str(len(run.of("promoted"))) for run in runs)],
+        ["Best possible in its last market", *map(signed, possible)],
+        ["Of that, the model earns", *(percent(exam["score"] / most) for exam, most in zip(last, possible, strict=True))],
+        ["Stays out of the traps there", *(percent(traps(run)[-1][1]) for run in runs)],
+        ["Trades the real setups there", *(percent(1 - traps(run)[-1][2]) for run in runs)],
+    ]
+    return table([f"Seed {alone.config['seed']}, {alone.steps} steps", "Single windows", "A teacher"], rows)
+
+
+def copied(run: Run) -> dict:
+    """The last exam of a run with a teacher: what the model traded there, and what its teacher would have."""
+    exam = run.exams()[-1]
+    market = next(m for m in run.of("market") if m["generation"] == exam["generation"])
+    return {
+        "run": {"words": run.of("started")[0]["words"]},
+        "markets": [{"generation": market["generation"], "windows": {"place": market["windows"]["place"]}}],
+        "evals": [{key: exam[key] for key in ("step", "generation", "taught", "choices")}],
+    }
+
+
+def alike(run: Run) -> str:
+    """In which share of the windows of the last exam the model does what its teacher would do."""
+    (exam,), (market,) = (copied(run)[part] for part in ("evals", "markets"))
+    return percent(sum(exam["taught"][p] == did for p, did in zip(market["windows"]["place"], exam["choices"], strict=True)) / len(exam["choices"]))
+
+
 def finishing(run: Run) -> str:
     promoted = run.of("promoted")
     exam = next(e for e in run.exams() if e["step"] == promoted[0]["step"]) if promoted else run.exams()[-1]
@@ -473,6 +511,7 @@ def build(folder: Path) -> None:
     shown, second, older, fast, real = (runs[file] for file in (SHOWN, AGAIN, OLDER, "fast.json.gz", "real.json.gz"))
 
     every = [runs[file] for file in EVERY]
+    taught = [[runs[file] for file in pair] for pair in TAUGHT]
 
     shutil.copytree(PAGE, folder / "replay")
     page = folder / "replay/index.html"
@@ -494,6 +533,7 @@ def build(folder: Path) -> None:
         "league": [[*row, rules] for row, rules in zip(league(shown), BY_HAND, strict=True)],
         "tried": {"before": tried(older), "now": tried(shown)},
         "sooner": [{"six": first_market(a), "every": first_market(b)} for a, b in ((shown, every[0]), (second, every[1]))],
+        "copied": copied(taught[0][1]),
         "window": {"path": window["path"], "ahead": window["ahead"]},
         "loop": LOOP[0],
     }
@@ -510,6 +550,11 @@ def build(folder: Path) -> None:
         "every.second": every_order(second, every[1]),
         "every.runs": f'<a href="replay/?run={EVERY[0]}&amp;speed=64">seed 12</a> and <a href="replay/?run={EVERY[1]}&amp;speed=64">seed 11</a>',
         "ahead": listed(AHEAD),
+        "taught.first": with_a_teacher(*taught[0]),
+        "taught.second": with_a_teacher(*taught[1]),
+        "taught.windows": f"{taught[0][1].config['rl']['teacher']:,}",
+        "taught.alike": alike(taught[0][1]),
+        "taught.runs": f'<a href="replay/?run={TAUGHT[0][1]}&amp;speed=64">seed 12</a> and <a href="replay/?run={TAUGHT[1][1]}&amp;speed=64">seed 11</a>',
         **trapped(shown),
         **rivals(shown, fast),
         **before_and_now(older, shown),

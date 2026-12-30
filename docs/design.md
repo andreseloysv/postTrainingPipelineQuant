@@ -471,6 +471,170 @@ What this does not show:
 - What the lesson costs. Only a large order shows what a large order does to the price, and in the arena it is free.
 - What more steps bring. These runs stopped after 160.
 
+### A teacher that averages first
+
+**One window shows what paid there, not what pays.** The prompt says four facts in five steps each. What an order earns
+also depends on things that the prompt does not say: the state of the market, whether the setup is a trap, and the
+hidden future. So two windows can read the same and still pay differently. Until here the model had to average that by
+itself, in its weights, while these kept moving. That takes many steps. It also takes large charges against following
+every accident, and with large charges staying out looks best. That is a part of the reason why the model of the last
+section left out half of the real setups.
+
+**Averaging is cheap outside of the model** *(settings `teacher`)*. Whenever a market opens, a processor replays 48,000
+training windows with all 1,201 orders, sorts them by the four facts and keeps the average of every order. That takes
+about ten seconds. From then on a lesson no longer says "this paid here" but "this pays where the prompt reads like
+that". Reinforcement learning calls such a table a critic. What real orders show about the missing cost still corrects
+it, and nothing has to be replayed again for that: the learned cost is linear in what an order trades, so it can be
+taken off the averages.
+
+**Then the model only has to copy.** It learns the second half of the signal alone, KL(p\* ‖ p), where p\* places an
+order more often the more it earns on average. The first half had to find out what earns most, and that is known now. It
+would even be in the way: its gradient fades where the model is sure of itself, so a model that has just been promoted
+hardly changes its mind about the new traps. The charge is 0.1 of what the best order of a window earns, instead of 0.25
+and 0.75, because an average holds hardly any luck that the model could fall for. And the learning rate no longer falls
+towards the end.
+
+The same stand-in learns in three ways, for 40 steps in every market of the two runs above, always at the same rate. It
+reads the words of the prompt, alone and in pairs, and the rate is chosen so that it is as slow as the language model.
+The numbers are shares of what the best orders for all combinations of words earn in the exam at the end of each market.
+Means over four seeds *(measure: lessons)*:
+
+| 40 steps in every market     | Seed 12, markets 0 to 2 | on average | Seed 11, markets 0 to 4 | on average |
+| ---------------------------- | ----------------------- | ---------- | ----------------------- | ---------- |
+| the results of every window  | 60%, 68%, 65%           | 64% ± 1.2% | 60%, 70%, 70%, 72%, 65% | 67% ± 0.5% |
+| a teacher, charges as before | 67%, 71%, 67%           | 68% ± 0.7% | 67%, 73%, 70%, 72%, 61% | 68% ± 0.4% |
+| a teacher, copied            | 88%, 68%, 88%           | 81% ± 0.8% | 88%, 70%, 87%, 90%, 81% | 83% ± 0.9% |
+
+The averages alone bring four points and one. Copying them brings 13 and 15 more. In its last market the stand-in that
+copies trades 58 and 53% of the real setups. With the results of every window it trades 33 and 31%. It pays for that
+with traps: it stays out of 93 and 92% of them instead of 97 and 99%. One market gains nothing. It is the second one,
+right after the first promotion, with 68 and 70%. The language model has the same weak spot, see below.
+
+**The language model, with the same two seeds.** Settings, warm starts and first markets are those of the runs that
+learn the gap. Only the lesson is new:
+
+| 160 steps                         | Seed 12, single windows | Seed 12, a teacher | Seed 11, single windows | Seed 11, a teacher |
+| --------------------------------- | ----------------------- | ------------------ | ----------------------- | ------------------ |
+| promotions                        | 2                       | 4                  | 4                       | 4                  |
+| exam at step 40, the same windows | +0.077                  | +0.117             | +0.066                  | +0.112             |
+| last exam, reward                 | +0.036                  | +0.021             | +0.033                  | +0.027             |
+| last exam, market                 | 2                       | 3                  | 3                       | 3                  |
+| best possible there               | +0.073                  | +0.040             | +0.059                  | +0.047             |
+| of the best possible              | 50%                     | 52%                | 56%                     | 57%                |
+| out of the traps, last exam       | 98%                     | 87%                | 99%                     | 90%                |
+| trades real setups, last exam     | 49%                     | 75%                | 61%                     | 74%                |
+| orders finished, from step 40     | 100%                    | 100%               | 100%                    | 100%               |
+
+The exam at step 40 is the only one that all four runs take on the same windows, because they share the first market.
+There the model with a teacher earns +0.117 instead of +0.077, and +0.112 instead of +0.066. Both runs with a teacher
+are promoted at every exam. After the first 18 real orders the learned cost is wrong by 7 and 8%, and by 5 to 14% over
+the rest of the runs.
+
+The runs with a teacher took 30 and 31 minutes, the two before 54 and 48. That says nothing about the lesson. A step
+costs the same either way, and the laptop was busy during the earlier runs: their warm start is the same work, and it
+took 5.6 and 3.6 minutes instead of 2.7 and 2.2.
+
+**It trades every kind of setup.** With the results of single windows both models left the range setups alone for 120
+steps. The strategy for them trades most often, so the hidden cost hits it hardest. With a teacher the model trades them
+from the first exam on with seed 12, and from the second with seed 11:
+
+| Real range setups that the model trades | Step 40 | Step 80 | Step 120 | Step 160 |
+| --------------------------------------- | ------- | ------- | -------- | -------- |
+| seed 12, single windows                 | 5%      | 0%      | 1%       | 33%      |
+| seed 12, a teacher                      | 52%     | 68%     | 59%      | 76%      |
+| seed 11, single windows                 | 2%      | 2%      | 1%       | 67%      |
+| seed 11, a teacher                      | 7%      | 68%     | 67%      | 77%      |
+
+In trends and squeezes all four runs trade 54 to 88% of the real setups in every exam.
+
+**A better champion makes a harder market.** The arena weakens what a champion trades, and these champions trade more.
+After the first promotion the best possible reward is +0.099 and +0.095 with a teacher, and +0.129 and +0.127 without.
+So the last exams cannot be compared with each other, and the last champions also traded the same 384 windows:
+
+| Market                                      | Seed 12        | Seed 11        |
+| ------------------------------------------- | -------------- | -------------- |
+| the last one of the run with a teacher      | +0.019 ± 0.004 | +0.004 ± 0.002 |
+| the last one of the run with single windows | +0.006 ± 0.003 | +0.002 ± 0.002 |
+| the first one                               | −0.011 ± 0.004 | −0.011 ± 0.003 |
+
+This is what the champion with a teacher earns more than the other one. **At the end they are close.** With seed 11 both
+runs were promoted four times, and the champion with a teacher is ahead by two standard errors in its own last market
+and by one in the other. With seed 12 it is clearly ahead in its own last market, with +0.008 against −0.012. That
+market is two promotions further than the other run ever came. In the first market both are behind by 0.011. They trade
+more of the real setups there, 53 and 49% instead of 39 and 40%, and still earn less from them. So after 160 steps the
+champion with a teacher is not clearly the better one. What a teacher changes is how fast the first market is learned,
+and that range setups get traded at all.
+
+**Where the reward is lost.** On the way from the best possible order to the order of the model, reward is
+lost in three places. The best possible order knows the state of the market. The best order for the words does not. A
+perfect copy of the teacher leaves out what hardly pays, because of the charge. And the model is no perfect copy:
+
+| Exam              | Best possible | Best for the words | Perfect copy | The model | of the best for the words |
+| ----------------- | ------------- | ------------------ | ------------ | --------- | ------------------------- |
+| seed 12, step 40  | +0.180        | +0.137             | +0.129       | +0.117    | 85%                       |
+| seed 12, step 80  | +0.099        | +0.070             | +0.067       | +0.046    | 66%                       |
+| seed 12, step 120 | +0.065        | +0.043             | +0.037       | +0.038    | 87%                       |
+| seed 12, step 160 | +0.040        | +0.023             | +0.019       | +0.021    | 91%                       |
+| seed 11, step 40  | +0.175        | +0.139             | +0.132       | +0.112    | 81%                       |
+| seed 11, step 80  | +0.095        | +0.066             | +0.062       | +0.029    | 44%                       |
+| seed 11, step 120 | +0.083        | +0.060             | +0.056       | +0.053    | 90%                       |
+| seed 11, step 160 | +0.047        | +0.032             | +0.030       | +0.027    | 86%                       |
+
+The words cost most. The best order for the words earns 76 and 79% of the best possible in the first market, and 57 to
+72% in the harder ones. The charge costs little: a perfect copy earns 86 to 96% of the best order for the words. And in
+six of the eight exams the model earns 81 to 91% of the best order for the words. With seed 12 it even earns as much as
+a perfect copy in the last two.
+
+**Its weak spot is the market right after a promotion.** The other two exams are those at step 80. The teacher knows a
+new market after ten seconds. The model needs about 80 steps for the new traps: at step 80 it stays out of 34 and 22% of
+them, and one market later, at step 120, out of 97 and 96%. With seed 11 the traps cost it 0.029 per window at step 80,
+of the 0.033 that are missing to a perfect copy. The gate promotes both models all the same, because the champion that
+it compares them with has not seen these traps at all. The stand-in has the same weak spot in its second market. How
+deep it is changes from run to run: the first run with seed 12 stayed out of 49% of these traps at step 80.
+
+More practice does not help. In the stand-in, practising the combinations of words where the teacher's answer has
+changed brings two points, and three times the learning rate brings nine to thirteen. So the lesson does not come too
+rarely, the steps are too short: the optimizer moves about as far in every step, however wrong the model is, and a model
+that was just promoted is sure of itself. The language model cannot take longer steps. It breaks its format at twice the
+rate.
+
+**A way out, tested and not built.** In a first test the champion of step 40 read 3,072 windows of its new market
+without learning from them, which takes 75 seconds. A small layer on top of its last state was then solved against the
+teacher in a few seconds, for the choice of the strategy alone. No weight of the model changed. With this layer the
+champion took the exam of its new market again and earned +0.058 and +0.049. Forty steps of training had brought +0.047
+and +0.029, and a perfect copy earns +0.067 and +0.062. It stayed out of 83 and 86% of the traps. An exam has only 35 or
+36 traps, so these shares are rough. One market later the training keeps up by itself, and the layer brought at once
+what 40 steps brought: +0.038 and +0.051 against +0.038 and +0.054. The teacher of the test knew the real costs, the one
+of the runs had learned them. Neither test is in this repository, and the runs above do not use the layer.
+
+Two more checks show where such a layer fails. In the first one the layer stayed in place and the champion trained 40
+more steps underneath it, on the windows of the run. The gain was gone: +0.029 and +0.049, out of 17 and 20% of the
+traps, where the layer alone had brought +0.051 and +0.056 (solved from 1,024 windows this time). A likely reason: the
+layer answers for the traps, so the weights have nothing to learn there, and once the weights have moved, the layer no
+longer fits what they tell it. In the second one the layer was solved again on the champions of step 80. With seed 11
+that lifted the exam from +0.029 to +0.049. With seed 12 it broke the replies: that champion finished only 29% of its
+orders. So a layer like this must be solved again whenever the weights have moved, the model must train without it, and
+it needs an exam of its own before it is used.
+
+The first check has a second finding. Its 40 steps without a layer earned +0.057 and +0.063 and left 64 and 89% of the
+traps alone. The runs earned +0.029 and +0.047 in these same steps. The check starts from the champion with a fresh
+optimizer and its teacher knows the real costs. A run goes on from the weights that it was training, which are not the
+averaged ones of the champion, and keeps its optimizer as it is. Which of these makes the difference is not known yet.
+
+What this does not show:
+
+- That a market needs a language model for this. The table earns more than the model that copies it. What the model adds
+  is that it reads the prompt, uses the tools and finishes its orders. The table stands for a critic, and it only works
+  because the prompt says so little. Where a prompt is free text, something that can read has to take its place.
+- That it learns from as little. The teacher replays 48,000 windows with eight futures each for every market. Over a
+  whole run the lesson before saw 2,880 windows with 64 futures each. In the arena they cost nothing. Real prices do not
+  have that many independent windows.
+- That the settings are untouched by these markets. They were chosen with the stand-in, in the markets of the two
+  earlier runs with the same seeds, on other windows. The learning rate of the language model was tested on seed 13.
+- How much of it is luck. Two seeds are no statistics. A first run with seed 12 used the same lesson and was promoted
+  three times. Until step 40 both runs went alike, with +0.118 and +0.117. At step 80 the first one earned +0.062 where
+  the run above earned +0.046. Its fourth exam, +0.016, was refused with a gain of +0.002 and a lower bound of −0.001.
+
 ## 5. The gate
 
 A checkpoint becomes champion only if it passes all six checks:

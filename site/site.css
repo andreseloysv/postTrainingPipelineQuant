@@ -321,6 +321,25 @@ td {
   margin-top: var(--space-md);
 }
 
+.maps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2xl) var(--columns);
+}
+.maps h4 {
+  margin: var(--space-md) 0 var(--space-xs);
+  color: var(--dim);
+  font-size: var(--label);
+  font-weight: 400;
+}
+.taught .wrap > .quiet {
+  margin-top: var(--space-xl);
+  max-width: 92ch;
+}
+.taught .ways {
+  margin-top: var(--space-2xl);
+}
+
 .rule .wrap {
   align-items: center;
 }
@@ -633,6 +652,9 @@ mark {
   }
   .ways article {
     grid-column: span 6;
+  }
+  .maps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .limits h2 {
     grid-column: 1 / span 5;

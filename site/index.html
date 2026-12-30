@@ -244,6 +244,33 @@
         </div>
       </section>
 
+      <section class="taught" id="teacher" aria-labelledby="taught-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="taught-title">A teacher does the averaging</h2>
+            <p class="lead">
+              One window shows what paid there, not what pays. So a processor first replays {{taught.windows}} training windows and
+              averages what every order earns. That takes ten seconds, and the model copies what follows from it.
+            </p>
+          </header>
+          <div class="chart-slot" data-chart="maps"></div>
+          <p class="quiet">
+            How often each strategy is traded in the last exam of seed 12, on windows that neither of the two has seen. They agree in
+            {{taught.alike}} of them. Low volume, the upper rows, is what gives a trap away.
+          </p>
+          <div class="ways">
+            <article>{{taught.first}}</article>
+            <article>{{taught.second}}</article>
+          </div>
+          <p class="quiet">
+            It learns the first market faster, and it trades the range setups that the lesson before left alone. After 160 steps the
+            champions are close on the same windows. Right after a promotion the model lags behind its teacher: it needs about 80 steps
+            for traps that the teacher knows at once. <a href="notes/#a-teacher-that-averages-first">How it works, and what it does not show</a>.
+            The replay has {{taught.runs}}.
+          </p>
+        </div>
+      </section>
+
       <section class="rule" aria-labelledby="rule-title">
         <div class="wrap">
           <div class="rule-text">
@@ -404,7 +431,7 @@ uv run reflexive</code></pre>
               <dl class="facts">
                 <div><dt>Model</dt><dd>Qwen3 0.6B, 4-bit, LoRA</dd></div>
                 <div><dt>Needs</dt><dd>Apple Silicon, about 4 GB of memory</dd></div>
-                <div><dt>Takes</dt><dd>10 seconds for the fast policy. For the language model 3 to 4 hours, or 40 to 55 minutes with every order graded</dd></div>
+                <div><dt>Takes</dt><dd>10 seconds for the fast policy. For the language model 3 to 4 hours, or 30 to 55 minutes with every order graded</dd></div>
                 <div><dt>State</dt><dd>every result on this page comes from it</dd></div>
               </dl>
             </article>

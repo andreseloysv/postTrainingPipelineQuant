@@ -24,14 +24,15 @@ uv run reflexive
 
 The page opens with a recorded run of the real model. *Guided tour* explains it in a few minutes. *New run* starts one:
 
-| Run      | What learns                           | Prices                       | Takes                                    |
-| -------- | ------------------------------------- | ---------------------------- | ---------------------------------------- |
-| `fast`   | five softmax heads, no language model | synthetic                    | 10 seconds                               |
-| `laptop` | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                    | 3 to 4 hours, about 4 GB of memory       |
-| `orders` | the same, with every order graded     | synthetic                    | 40 to 55 minutes, about 4 GB of memory   |
-| `fills`  | the same, corrected by real orders    | synthetic, with hidden costs | 1 to 2 hours, about 5 GB of memory       |
-| `real`   | five softmax heads                    | Binance, five coins, hourly  | 20 seconds, the first time a minute more |
-| `gpu`    | Qwen3.5 4B on a training service      | Binance, five coins, hourly  | billed by the service                    |
+| Run       | What learns                           | Prices                       | Takes                                    |
+| --------- | ------------------------------------- | ---------------------------- | ---------------------------------------- |
+| `fast`    | five softmax heads, no language model | synthetic                    | 10 seconds                               |
+| `laptop`  | Qwen3 0.6B, 4-bit weights, LoRA       | synthetic                    | 3 to 4 hours, about 4 GB of memory       |
+| `orders`  | the same, with every order graded     | synthetic                    | 40 to 55 minutes, about 4 GB of memory   |
+| `fills`   | the same, corrected by real orders    | synthetic, with hidden costs | 1 to 2 hours, about 5 GB of memory       |
+| `teacher` | the same, taught by averages          | synthetic, with hidden costs | half an hour, about 5 GB of memory       |
+| `real`    | five softmax heads                    | Binance, five coins, hourly  | 20 seconds, the first time a minute more |
+| `gpu`     | Qwen3.5 4B on a training service      | Binance, five coins, hourly  | billed by the service                    |
 
 The same in a terminal: `uv run reflexive run fast`. Every run is one small TOML file in
 [configs](src/reflexive/configs), and your own file works too: `uv run reflexive run my.toml`.
@@ -59,9 +60,10 @@ flowchart LR
 3. **Answers.** The model may run backtests and has to finish with an order: a strategy, a lookback and a size. Some
    contexts are compacted and have lost the rule that an order needs `is_done`.
 4. **Training.** Every order is traded on the hidden future, after fees, slippage and a charge for risk. Answers to the
-   same window are compared with each other, so a lucky market teaches nothing. In the run `orders` the model writes
-   nothing in training: all 49 orders of a list are traded, and it learns from the whole table at once. In the run
-   `fills` one order per window is really placed, and it shows what such a replay misses.
+   same window are compared with each other, so a lucky market teaches nothing. Three runs go further, each on top of
+   the one before. In `orders` the model writes nothing in training: all orders of a list are traded, and it learns from
+   the whole table at once. In `fills` one order per window is really placed, and it shows what such a replay misses. In
+   `teacher` a processor first replays 48,000 windows and averages what every order earns, and the model copies that.
 5. **Gate.** A checkpoint is promoted only if it beats the champion and the best fixed rule, has a deflated Sharpe ratio
    above 95%, cannot see the future, finishes its orders and still speaks the same language. Every look at the same
    exam raises the bar.
@@ -137,6 +139,26 @@ The replay kept telling the second model that it was getting better, while its r
 In the first, easy market it is ahead by 0.02 with both seeds, because the other one has become more careful by then.
 [How it works and when it matters](docs/design.md#what-the-replay-misses).
 
+**A teacher that averages first.** One window shows what paid there, not what pays, and until here the model had to
+average that in its weights. In the run `teacher` a processor does it first. When a market opens it replays 48,000
+windows and averages what every order earns where the prompt reads the same, in about ten seconds, and the model only
+copies that. The same two seeds, with the same warm start and first market:
+
+| First exam, the same windows | Single windows | A teacher  |
+| ---------------------------- | -------------- | ---------- |
+| seed 12                      | +0.077         | **+0.117** |
+| seed 11                      | +0.066         | **+0.112** |
+
+The model also trades the range setups now, which it left alone for 120 steps before. After 160 steps the last champions
+are close on the same windows. The one with a teacher is ahead in the hardest market, by 0.019 ± 0.004 and
+0.004 ± 0.002, and behind by 0.011 in the first one.
+
+Its weak spot is the market right after a promotion. The teacher knows the new traps after ten seconds, and the model
+needs about 80 steps for them. In a first test a small layer on top of the model was solved against the teacher instead
+of training the model. That closed most of the gap at once, but the gain was lost when the model trained on, and in one
+of eight tries the layer broke the replies. It is not built.
+[How it works, where reward is lost and what was tried](docs/design.md#a-teacher-that-averages-first).
+
 The page has the older runs as well. Before the change, seed 11 was promoted at step 60 with +0.189, fell to −0.076 in
 the new market and was back at +0.100 after 240 steps. The fast policy goes through the same loop in ten seconds. It is
 promoted three times, and its frozen first champion falls from +0.155 to −0.057.
@@ -181,6 +203,8 @@ the path. Another service or a cluster of your own needs one more class with the
   that it writes itself.
 - What a replay misses is learned from how much an order trades. A gap with another cause stays, for example fills that
   fail just when the price runs away.
+- The teacher replays 48,000 windows for every market. The arena has as many as it takes, real prices do not. And it is a
+  table of all that a prompt can say, which only works because these prompts say so little.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects

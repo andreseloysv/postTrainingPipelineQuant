@@ -1,6 +1,7 @@
 // The charts and the two 3D figures of the landing page. They are the ones of the replay.
-import { LineChart, legend } from "./replay/charts.js";
-import { percent, signed } from "./replay/dom.js";
+import { facing, LineChart, legend } from "./replay/charts.js";
+import { h, percent, signed } from "./replay/dom.js";
+import { sideBySide } from "./replay/state.js";
 
 const $ = (id) => document.getElementById(id);
 const data = JSON.parse($("data").textContent);
@@ -92,6 +93,11 @@ const charts = {
       cover: data.sooner.flatMap(({ six, every }) => [...six, ...every].map(([, reward]) => reward)),
     });
     return chart;
+  },
+
+  maps() {
+    const { maps } = sideBySide(data.copied);
+    return { node: h("div", { class: "maps" }, maps.map((one) => h("div", null, h("h3", null, one.title), facing(one)))) };
   },
 
   window(slot) {

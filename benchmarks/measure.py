@@ -1,5 +1,5 @@
 """The measurements behind docs/design.md. No GPU, at most about a minute each. Only `reader` and `flatters` need two
-or three minutes, `ways` five, `large` seven and `sizes` eleven.
+or three minutes, `ways` five, `large` seven, `sizes` eleven and `lessons` eighteen.
 
 uv run python benchmarks/measure.py words     how few words a decision needs
 uv run python benchmarks/measure.py baseline  how much of a reward is luck
@@ -522,9 +522,9 @@ LESSONS = {
 
 
 def _lesson(job: tuple[str, str, int], stay: int = 40, windows: int = 1600) -> list[tuple[float, ...]]:
-    """A stand-in as slow as the language model learns for 40 steps in every market of a recorded run. At the end of each:
-    what it earns, what the best orders of its teacher earn, and in which share of the traps and of the real setups it
-    stays out."""
+    """A stand-in as slow as the language model learns for 40 steps in every market of a recorded run, always at the same
+    rate. At the end of each: what it earns, what the best orders of its teacher earn, and in which share of the traps
+    and of the real setups it stays out."""
     lesson, run, seed = job
     name, changes = LESSONS[lesson]
     settings = load(configs.find(name))
@@ -532,7 +532,7 @@ def _lesson(job: tuple[str, str, int], stay: int = 40, windows: int = 1600) -> l
         settings,
         backend="linear",
         seed=seed,
-        rl=replace(settings.rl, lr=0.02, **changes),
+        rl=replace(settings.rl, lr=0.02, settle=1.0, **changes),
         eval=replace(settings.eval, tasks=windows),
     )
     markets = [event for _, events in _recorded(run) for event in events if event["type"] == "market"]
@@ -554,25 +554,24 @@ def _lesson(job: tuple[str, str, int], stay: int = 40, windows: int = 1600) -> l
         trap = np.array([task.trap for task in pipeline.held_out])
         real = ~trap & np.array([task.regime != "noise" for task in pipeline.held_out])
         avoided = flat[trap].mean() if trap.any() else np.nan
-        out.append((report.score, pipeline._taught().get("teacher", np.nan), avoided, flat[real].mean()))
+        out.append((report.score, pipeline._taught().get("within_reach", np.nan), avoided, flat[real].mean()))
     return out
 
 
 def lessons(seeds: int = 4) -> None:
-    """The same stand-in, the same markets and exams, three ways to teach it."""
-    runs = ("gap-seed-12", "gap-seed-11")
+    """The same stand-in, the same markets and exams, three ways to teach it. The shares are of what the best orders of
+    the teacher earn in the exam at the end of each market. The last two columns belong to the last of them."""
+    runs, copied = ("gap-seed-12", "gap-seed-11"), "a teacher, copied"
     jobs = list(product(LESSONS, runs, range(1, seeds + 1)))
     with Pool(4) as pool:
-        results = dict(zip(jobs, map(np.array, pool.imap(_lesson, jobs, chunksize=1)), strict=True))
+        exams = dict(zip(jobs, map(np.array, pool.imap(_lesson, jobs, chunksize=1)), strict=True))
     for run in runs:
-        print(f"\n{f'the markets of {run}, 40 steps in each':42}{'share of what the best orders of the teacher earn':64}out of traps, trades setups")
+        print(f"\n{f'40 steps in every market of {run}':44}{'share of the best orders':38}{'on average':>12}{'out of traps':>14}{'trades setups':>15}")
         for lesson in LESSONS:
-            own, table = (np.array([results[way, run, seed] for seed in range(1, seeds + 1)]) for way in (lesson, "a teacher, copied"))
-            share = own[:, :, 0] / table[:, :, 1]
-            each = "".join(f"{x:>7.0%}" for x in share.mean(axis=0))
-            overall = share.mean(axis=1)
-            print(f"{lesson:42}{each}   mean {overall.mean():.0%} ± {overall.std(ddof=1) / seeds**0.5:.0%}".ljust(106)
-                  + f"{own[:, -1, 2].mean():.0%}, {1 - own[:, -1, 3].mean():.0%}")  # fmt: skip
+            own, table = (np.array([exams[way, run, seed] for seed in range(1, seeds + 1)]) for way in (lesson, copied))
+            share, (*_, avoided, left) = own[:, :, 0] / table[:, :, 1], own[:, -1].mean(axis=0)
+            each, error = "".join(f"{x:<7.0%}" for x in share.mean(axis=0)), share.mean(axis=1).std(ddof=1) / seeds**0.5
+            print(f"{lesson:44}{each:38}{f'{share.mean():.0%} ± {error:.1%}':>12}{avoided:>14.0%}{1 - left:>15.0%}")
 
 
 def _reader(job: tuple[str, dict, dict], windows: int = 48_000, part: int = 2_000) -> float:

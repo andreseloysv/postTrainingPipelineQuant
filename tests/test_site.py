@@ -58,6 +58,22 @@ def test_the_page_compares_six_answers_with_every_order(script, built):
         assert f'<td class="number">{run.minutes}</td>' in page and f"| {run.minutes} min " in notes
 
 
+def test_the_page_compares_single_windows_with_a_teacher(script, built):
+    page, notes, runs = (built / "index.html").read_text(), (ROOT / "docs/design.md").read_text(), script.Run.all()
+    cells = set(re.findall(r'<td class="number">([^<]+)</td>', page))
+    for run in (runs[file] for pair in script.TAUGHT for file in pair):
+        first, last = (script.signed(run.exams()[k]["score"]) for k in (0, -1))
+        assert first in cells and f"| {first} " in notes and f"| {last} " in notes
+
+
+def test_the_maps_of_the_page_show_the_last_exam_of_a_teacher(script, built):
+    data = re.search(r'id="data">(.*?)</script>', (built / "index.html").read_text())[1]
+    (exam,), (market,) = (json.loads(data)["copied"][part] for part in ("evals", "markets"))
+    last = script.Run.all()[script.TAUGHT[0][1]].exams()[-1]
+    assert all(exam[key] == last[key] for key in ("step", "taught", "choices")) and len(exam["taught"]) == 625
+    assert market["generation"] == last["generation"] and len(market["windows"]["place"]) == len(last["choices"])
+
+
 def test_the_page_takes_its_other_numbers_from_the_notes():
     notes = (ROOT / "docs/design.md").read_text()
     shares = set(re.findall(r"[\d.]+%", (ROOT / "site/index.html").read_text()))
