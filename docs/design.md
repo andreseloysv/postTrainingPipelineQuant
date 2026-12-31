@@ -651,21 +651,29 @@ seed 12 the new run earns a smaller share of a perfect copy there, with seed 11 
 to 0.004 to 0.010, which is 12 to 20 of these points, so the exams cannot tell the two ways apart.
 
 With a new optimizer the checks were four tries from two champions, with a teacher that knows the real costs, and all
-four came out well. The same 40 steps were then taken four more times, through the code of the runs: from the champion
-of step 40 of the earlier run with seed 12 and from the one of the new run, each with a teacher that knows the costs
-and with the teacher of the runs, which learns them. From the earlier champion they left 57 and 23% of the traps alone,
-from the new one 17 and 52%. So the same 40 steps from the same champion end anywhere between 23 and 89%, and four good
-tries in a row were luck. Whether the teacher matters is open. With one that knows the costs, six of all eight tries
-left more than half of the traps alone. With the one that learns them, one of two did, and none of the five runs. But
-the two lessons are almost the same, they differ by 0.003 nats in the traps, and each teacher won one of the two direct
-comparisons.
+four came out well. The same 40 steps were then taken eight more times, through the code of the runs: from the champion
+of step 40 of each of the four runs, once with a teacher that knows the costs and once with the teacher of the runs,
+which learns them. This is the share of the new traps that the model leaves alone in the exam, and what it earns:
 
-The exam at step 80 comes while the model is still learning the traps, and catches it early or late. In the try that
-ended at 57% its chance to stay out of a trap in training was 79% in the last ten steps. In the three others it was 23
-to 47%. A steadier measure is this chance over all 40 steps, in the 40 to 51 training windows of a run that are traps
-and that its store keeps. It is 35, 43 and 30% in the three runs that go on, the first run with seed 12 among them, and
-27 and 30% in the two that start again. Each is good to four points, and the lesson asks for 80 to 83%. By this measure
-too nothing is gained.
+| 40 steps from the champion of step 40 | Teacher knows the costs | Teacher learns them |
+| ------------------------------------- | ----------------------- | ------------------- |
+| of the run that goes on, seed 12      | 57%, +0.066             | 23%, +0.050         |
+| of the run that starts again, seed 12 | 17%, +0.054             | 52%, +0.065         |
+| of the run that goes on, seed 11      | 83%, +0.056             | 53%, +0.046         |
+| of the run that starts again, seed 11 | 8%, +0.023              | 50%, +0.035         |
+
+The same 40 steps end anywhere between 8 and 83% of the traps, so four good tries in a row were luck. The teacher is
+not the reason either. Each of the two wins two of the four comparisons. Together they leave 42 and 44% of all these
+traps alone and earn the same, +0.001 ± 0.007 between them. Their lessons are almost the same anyway: they differ by
+0.003 nats in the traps. For the two champions of the new runs, the right column repeats what these runs did
+themselves in steps 41 to 80. The runs left 28 and 29% of the traps alone, the repeats 52 and 50%.
+
+The exam at step 80 comes while the model is still learning the traps, and catches it early or late. In the tries that
+ended at 57 and 83% its chance to stay out of a trap in training was 79 and 71% in the last ten steps. In those that
+ended at 17 and 8% it was 23 and 20%. A steadier measure is this chance over all 40 steps, in the 40 to 51 training
+windows of a run that are traps and that its store keeps. It is 35, 43 and 30% in the three runs that go on, the first
+run with seed 12 among them, and 27 and 30% in the two that start again. Each is good to four points, and the lesson
+asks for 80 to 83%. By this measure too nothing is gained.
 
 A new optimizer also starts with a jolt. Its first step moves every weight by the full rate, whatever the gradient
 says. After the first promotion the gradient one step later was 114 and 115 in the two runs, where the steps around it
