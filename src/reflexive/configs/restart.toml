@@ -1,0 +1,36 @@
+name = "Qwen3 0.6B, starting again at promotions"
+says = "The run above. But after every promotion the training goes on from the champion, which holds the averaged weights, and its optimizer starts again."
+backend = "mlx"
+seed = 12
+steps = 160
+
+[market]
+futures = 64
+impact = 0.6
+fill_noise = 0.2
+
+[harness]
+max_turns = 2
+
+[rl]
+learn_from = "orders"
+size_step = 0.01
+learn_gap = true
+teacher = 48000
+tasks = 18
+lr = 3e-4
+ramp = 10
+relative = true
+kl_weight = 0.0
+cover = 0.1
+average = 0.9
+# After a promotion the run above goes on from its newest weights, with an optimizer that remembers the market before.
+restart = true
+
+[warmup]
+demos = 256
+
+[eval]
+every = 40
+tasks = 384
+futures = 16

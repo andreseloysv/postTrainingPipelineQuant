@@ -193,6 +193,10 @@ class LinearPolicy:
     def average(self, state: dict, keep: float) -> dict:
         return {"w": {h: keep * state["w"][h] + (1 - keep) * w for h, w in self._w.items()}}
 
+    def restart(self, state: dict) -> None:
+        self.set_state(state)
+        self._reset_optimizer()
+
     def save(self, path: Path) -> None:
         path.mkdir(parents=True, exist_ok=True)
         (path / "linear.json").write_text(json.dumps({h: w.tolist() for h, w in self._w.items()}))

@@ -191,6 +191,25 @@ def test_an_average_mixes_two_sets_of_adapters(policy):
         np.testing.assert_allclose(np.array((mixed[name] - weights).astype(mx.float32)), 0.75, atol=1e-2)
 
 
+def test_starting_again_takes_the_given_weights_and_a_new_optimizer(policy, data):
+    champion = {name: weights + 0 for name, weights in policy.get_state().items()}
+    for _ in range(2):  # an optimizer with a past, and weights that have moved on
+        policy.forward_backward(data, Loss())
+        policy.optim_step(1e-3, 1.0)
+    policy.forward_backward(data, Loss())  # gradients that still wait for their step
+    policy.restart(champion)
+    assert policy._grads is None and policy._optimizer.step.item() == 0
+    assert all(mx.array_equal(weights, champion[name]).item() for name, weights in policy.get_state().items())
+    # The first step of an optimizer moves every weight by the whole rate, however small its gradient is. Later steps
+    # are shorter wherever the gradients of the past disagree.
+    policy.forward_backward(data, Loss())
+    policy.optim_step(1e-3, 1.0)
+    moved = [np.abs(np.array((weights - champion[name]).astype(mx.float32))) for name, weights in policy.get_state().items()]
+    moved = np.concatenate([each.ravel() for each in moved])
+    assert np.median(moved[moved > 0]) == pytest.approx(1e-3, rel=0.1)
+    policy.restart(champion)
+
+
 def test_the_loss_matches_the_plain_version():
     rng = np.random.default_rng(0)
     new, old, credit = (rng.normal(size=200).astype(np.float32) * s for s in (0.3, 0.3, 1.0))

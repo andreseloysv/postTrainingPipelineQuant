@@ -89,6 +89,9 @@ class Policy(Protocol):
         """`keep` of an earlier state and the rest of the current weights. A service that keeps its
         weights to itself returns the current state."""
 
+    def restart(self, state: Any) -> None:
+        """Go on training from this state, with an optimizer that remembers no earlier step."""
+
     def save(self, path: Path) -> None: ...
 
     def load(self, path: Path) -> None: ...

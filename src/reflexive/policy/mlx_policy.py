@@ -45,7 +45,7 @@ class MLXPolicy(Chat):
         self._model.freeze()
         self._lora = {"rank": settings.rank, "scale": settings.scale, "dropout": 0.0}
         linear_to_lora_layers(self._model, settings.layers, self._lora)
-        self._optimizer = optim.Adam(learning_rate=1e-4, betas=[0.9, 0.95], bias_correction=True)
+        self._optimizer = _optimizer()
         self._stops = sorted(self._tokenizer.eos_token_ids)
         self._end = self._tokenizer.eos_token_id
         self._grads = None
@@ -271,6 +271,10 @@ class MLXPolicy(Chat):
         mx.eval(mixed)
         return mixed
 
+    def restart(self, state: dict[str, mx.array]) -> None:
+        self.set_state(state)
+        self._optimizer, self._grads = _optimizer(), None
+
     def save(self, path: Path) -> None:
         """In mlx-lm's own adapter format: `mlx_lm.generate --adapter-path` and `mlx_lm.fuse` read it."""
         path.mkdir(parents=True, exist_ok=True)
@@ -285,6 +289,11 @@ class MLXPolicy(Chat):
 
     def load(self, path: Path) -> None:
         self.set_state(mx.load(str(path / "adapters.safetensors")))
+
+
+def _optimizer() -> optim.Adam:
+    """The rate is set at every step. A new one knows nothing of the gradients before it."""
+    return optim.Adam(learning_rate=1e-4, betas=[0.9, 0.95], bias_correction=True)
 
 
 class _Prompts:

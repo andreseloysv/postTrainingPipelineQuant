@@ -506,7 +506,7 @@ const views = {
     const summary = quiet();
     return {
       title: "League",
-      lead: "The first champion is kept exactly as it was and traded again in every new market. It shows what happens to a strategy that stops learning.",
+      lead: ({ run }) => `The first champion is kept exactly as it was and traded again in every new market. It shows what happens to a strategy that stops learning.${run?.config.rl.restart ? " In this run the training starts again at every promotion: it goes on from the champion, with a new optimizer." : ""}`,
       missing: ({ league }) => !league.length && "Starts with the first promotion.",
       body: [
         section("main", "Reward in each generation of the market", key, chart.node),

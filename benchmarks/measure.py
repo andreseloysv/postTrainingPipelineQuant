@@ -1,5 +1,5 @@
 """The measurements behind docs/design.md. No GPU, at most about a minute each. Only `reader` and `flatters` need two
-or three minutes, `ways` five, `large` seven, `sizes` eleven and `lessons` eighteen.
+or three minutes, `ways` five, `large` seven, `sizes` eleven and `lessons` twenty.
 
 uv run python benchmarks/measure.py words     how few words a decision needs
 uv run python benchmarks/measure.py baseline  how much of a reward is luck
@@ -518,6 +518,7 @@ LESSONS = {
     "the results of every window": ("fills", {}),
     "a teacher, charges as before": ("fills", {"teacher": 48_000}),
     "a teacher, copied": ("teacher", {}),
+    "a teacher, copied, starting again": ("restart", {}),
 }
 
 
@@ -545,6 +546,8 @@ def _lesson(job: tuple[str, str, int], stay: int = 40, windows: int = 1600) -> l
             pipeline.params = MarketParams(tuple(market["edges"]), tuple(market["traps"]), generation=market["generation"])
             pipeline._averaged = 0
             pipeline._open_market()
+            if settings.rl.restart:
+                pipeline._restart()
         for _ in range(stay):
             pipeline.step += 1
             pipeline._train_step()
@@ -559,7 +562,7 @@ def _lesson(job: tuple[str, str, int], stay: int = 40, windows: int = 1600) -> l
 
 
 def lessons(seeds: int = 4) -> None:
-    """The same stand-in, the same markets and exams, three ways to teach it. The shares are of what the best orders of
+    """The same stand-in, the same markets and exams, four ways to teach it. The shares are of what the best orders of
     the teacher earn in the exam at the end of each market. The last two columns belong to the last of them."""
     runs, copied = ("gap-seed-12", "gap-seed-11"), "a teacher, copied"
     jobs = list(product(LESSONS, runs, range(1, seeds + 1)))

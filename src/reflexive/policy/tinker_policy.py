@@ -146,6 +146,10 @@ class TinkerPolicy(Chat):
         """The service has no way to average weights, so exams grade the newest ones."""
         return self._sampler
 
+    def restart(self, state: Any) -> None:
+        """`Config` refuses this setting before anything is billed."""
+        raise NotImplementedError("starting again at a promotion is not written for the hosted service yet")
+
     def save(self, path: Path) -> None:
         """The weights stay with the service. What is stored here is the address to load them from."""
         self._version += 1

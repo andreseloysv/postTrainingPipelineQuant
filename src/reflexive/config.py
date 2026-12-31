@@ -84,6 +84,9 @@ class RL:
     # Exams and champions use a running average of the weights; 0 grades every step as it is. One step
     # can swing a small model's taste for a strategy by tens of percent, and an exam would measure that.
     average: float = 0.0
+    # Start again at every promotion: the training goes on from the champion, which holds the averaged weights, and the
+    # optimizer forgets the market before. Without this it goes on from its newest weights and keeps the optimizer.
+    restart: bool = False
 
 
 @dataclass(frozen=True)
@@ -150,6 +153,8 @@ class Config:
             raise ValueError("charges relative to the market need learn_from = orders")
         if self.rl.learn_from == "orders" and self.backend == "tinker":
             raise ValueError("learning from every order is not written for the hosted service yet, use learn_from = answers")
+        if self.rl.restart and self.backend == "tinker":
+            raise ValueError("starting again at a promotion is not written for the hosted service yet, leave restart out")
         if self.rl.advantage == "softmax" and self.rl.kl_weight <= 0:
             raise ValueError("softmax credit needs a charge for drifting, set kl_weight above 0")
         if self.rl.warm_samples and self.rl.advantage != "softmax":

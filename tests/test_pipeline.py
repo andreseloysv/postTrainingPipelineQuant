@@ -1,5 +1,6 @@
 """The whole loop, on the policy that needs no model."""
 
+import json
 import threading
 from dataclasses import replace
 
@@ -169,6 +170,40 @@ def test_exams_grade_an_average_and_training_goes_on_with_the_newest_weights(tmp
     _, pipeline, _ = _run(tmp_path, config)
     start, checkpoint, newest = graded[0], graded[1], pipeline.policy.get_state()["w"]["strategy"]
     assert 0 < np.linalg.norm(checkpoint - start) < np.linalg.norm(newest - start)
+
+
+def test_at_a_promotion_the_training_can_start_again_from_the_champion(tmp_path, monkeypatch):
+    met, step = {}, LinearPolicy.optim_step
+
+    def watched(self, lr, norm):
+        met[pipeline.step] = (self.get_state()["w"], self._t, sum(np.abs(m).sum() for m in self._m.values()))
+        return step(self, lr, norm)
+
+    monkeypatch.setattr(LinearPolicy, "optim_step", watched)
+    rl, rewards = RL(learn_from="orders", lr=0.04, tasks=16, kl_weight=0.1, average=0.9), {}
+    for again in (False, True):
+        config = Config(seed=1, steps=60, market=Market(futures=16), rl=replace(rl, restart=again), eval=Eval(every=20, tasks=64, futures=4))
+        store = Store(tmp_path / f"{again}.db")
+        pipeline = Pipeline(config, store, tmp_path / str(again))
+        assert pipeline.run() == "finished"
+        events = store.events(pipeline.run_id)
+        promoted = [event for event in events if event["type"] == "promoted" and event["step"] < config.steps]
+        assert promoted, "a promotion at the last step has no step after it"
+        for event in promoted:
+            champion = json.loads((tmp_path / str(again) / event["checkpoint"] / "linear.json").read_text())
+            weights, steps, memory = met[event["step"] + 1]  # what the first step in the new market starts from
+            same = all(np.allclose(weights[head], champion[head]) for head in champion)
+            assert same == again, "the champion holds an average, the weights in training have moved on"
+            assert (steps == 0 and memory == 0) == again, "and only a new optimizer has forgotten the market before"
+        rewards[again] = {event["step"]: event["reward"] for event in events if event["type"] == "train"}
+    first = promoted[0]["step"]
+    assert all(rewards[True][s] == rewards[False][s] for s in range(1, first + 1)), "until a promotion nothing is different"
+    assert any(rewards[True][s] != rewards[False][s] for s in range(first + 1, 61))
+
+
+def test_starting_again_is_not_offered_where_it_is_not_written():
+    with pytest.raises(ValueError, match="starting again at a promotion"):
+        Config(backend="tinker", rl=RL(restart=True))
 
 
 def test_the_gate_measures_the_drift_of_the_policy_it_examines(tmp_path):

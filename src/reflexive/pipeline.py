@@ -210,11 +210,18 @@ class Pipeline:
             if self.step % self.config.eval.every == 0:
                 try:
                     with self._acting_as(self._average):
-                        self._gate()
+                        promoted = self._gate()
                 except EndOfHistory as end:
                     self._emit("history_ends", says=str(end))
                     return True
+                if promoted and self.config.rl.restart:
+                    self._restart()
         return True
+
+    def _restart(self) -> None:
+        """The training goes on from the champion in its new market. It was heading for the market before, with weights
+        that swing around their average and an optimizer that remembers the gradients of that market."""
+        self.policy.restart(self._average)
 
     # one step -------------------------------------------------------------------------------
 
@@ -447,7 +454,8 @@ class Pipeline:
             **more,
         )
 
-    def _gate(self) -> None:
+    def _gate(self) -> bool:
+        """An exam and its six checks. Says whether the policy was promoted."""
         with self._stage("gate"):
             report = evaluate(self.policy, self.held_out, self.config, seed=self.step)
             # The exam's own answers: training batches come from newer weights than the average examined here.
@@ -460,6 +468,7 @@ class Pipeline:
             self._emit("gate", **decision.to_dict())
         if decision.passed:
             self._promote(report)
+        return decision.passed
 
     def _taught(self) -> dict:
         """How far a lesson can lead: the strategy that a perfect copy of it would trade in an exam for every combination of
