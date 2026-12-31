@@ -31,6 +31,7 @@ The page opens with a recorded run of the real model. *Guided tour* explains it 
 | `orders`  | the same, with every order graded     | synthetic                    | 40 to 55 minutes, about 4 GB of memory   |
 | `fills`   | the same, corrected by real orders    | synthetic, with hidden costs | 1 to 2 hours, about 5 GB of memory       |
 | `teacher` | the same, taught by averages          | synthetic, with hidden costs | half an hour, about 5 GB of memory       |
+| `restart` | the same, restarted when promoted     | synthetic, with hidden costs | half an hour, about 5 GB of memory       |
 | `real`    | five softmax heads                    | Binance, five coins, hourly  | 20 seconds, the first time a minute more |
 | `gpu`     | Qwen3.5 4B on a training service      | Binance, five coins, hourly  | billed by the service                    |
 
@@ -153,11 +154,12 @@ The model also trades the range setups now, which it left alone for 120 steps be
 are close on the same windows. The one with a teacher is ahead in the hardest market, by 0.019 ± 0.004 and
 0.004 ± 0.002, and behind by 0.011 in the first one.
 
-Its weak spot is the market right after a promotion. The teacher knows the new traps after ten seconds, and the model
-needs about 80 steps for them. Two ways out were tested and are not built. A small layer on top of the model, solved
-against the teacher instead of trained, closed most of the gap at once. But the gain was lost when the model trained on,
-and in one of eight tries the layer broke the replies. Going on from the champion with a fresh optimizer did better: 40
-steps earned +0.057 and +0.063 where the runs earned +0.029 and +0.047.
+Its weak spot is the market right after the first promotion. The teacher knows the new traps after ten seconds, and the
+model needs about 80 steps for them. Two ways out were tested. A small layer on top of the model, solved against the
+teacher instead of trained, closed most of the gap at once. But the gain was lost when the model trained on, and in one
+of eight tries the layer broke the replies. It is not built. Going on from the champion with a new optimizer learned
+the new traps in four short checks, so it was built as the run `restart`. In two full runs it brought nothing: at step
+80 they stay out of 28 and 29% of the new traps, where the runs before stay out of 34 and 22%.
 [How it works, where reward is lost and what was tried](docs/design.md#a-teacher-that-averages-first).
 
 The page has the older runs as well. Before the change, seed 11 was promoted at step 60 with +0.189, fell to −0.076 in
@@ -206,6 +208,8 @@ the path. Another service or a cluster of your own needs one more class with the
   fail just when the price runs away.
 - The teacher replays 48,000 windows for every market. The arena has as many as it takes, real prices do not. And it is a
   table of all that a prompt can say, which only works because these prompts say so little.
+- Right after the first promotion the model needs about 80 steps for traps that its teacher knows at once. Starting
+  again from the champion did not shorten that.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects

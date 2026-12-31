@@ -66,6 +66,18 @@ def test_the_page_compares_single_windows_with_a_teacher(script, built):
         assert first in cells and f"| {first} " in notes and f"| {last} " in notes
 
 
+def test_the_page_compares_going_on_with_starting_again(script, built):
+    cells, runs = set(re.findall(r'<td class="number">([^<]+)</td>', (built / "index.html").read_text())), script.Run.all()
+    lines = (ROOT / "docs/design.md").read_text().splitlines()
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines if line.startswith("|")]
+    seeds = [[script.after_promotions(runs[file]) for file in pair] for pair in script.STARTS]
+    assert [[exam["step"] for exam in way] for pair in seeds for way in pair] == [[80, 120, 160]] * 4
+    for k, step in enumerate((80, 120, 160)):
+        for key, name in (("out", "stays out of the traps"), ("copy", "of a perfect copy")):
+            shares = [script.percent(way[k][key]) for pair in seeds for way in pair]
+            assert set(shares) <= cells and [f"Step {step}, {name}", *shares] in rows
+
+
 def test_the_maps_of_the_page_show_the_last_exam_of_a_teacher(script, built):
     data = re.search(r'id="data">(.*?)</script>', (built / "index.html").read_text())[1]
     (exam,), (market,) = (json.loads(data)["copied"][part] for part in ("evals", "markets"))

@@ -332,7 +332,8 @@ td {
   font-size: var(--label);
   font-weight: 400;
 }
-.taught .wrap > .quiet {
+.taught .wrap > .quiet,
+.again .wrap > .quiet {
   margin-top: var(--space-xl);
   max-width: 92ch;
 }

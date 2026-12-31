@@ -494,21 +494,23 @@ hardly changes its mind about the new traps. The charge is 0.1 of what the best 
 and 0.75, because an average holds hardly any luck that the model could fall for. And the learning rate no longer falls
 towards the end.
 
-The same stand-in learns in three ways, for 40 steps in every market of the two runs above, always at the same rate. It
+The same stand-in learns in four ways, for 40 steps in every market of the two runs above, always at the same rate. It
 reads the words of the prompt, alone and in pairs, and the rate is chosen so that it is as slow as the language model.
 The numbers are shares of what the best orders for all combinations of words earn in the exam at the end of each market.
 Means over four seeds *(measure: lessons)*:
 
-| 40 steps in every market     | Seed 12, markets 0 to 2 | on average | Seed 11, markets 0 to 4 | on average |
-| ---------------------------- | ----------------------- | ---------- | ----------------------- | ---------- |
-| the results of every window  | 60%, 68%, 65%           | 64% ± 1.2% | 60%, 70%, 70%, 72%, 65% | 67% ± 0.5% |
-| a teacher, charges as before | 67%, 71%, 67%           | 68% ± 0.7% | 67%, 73%, 70%, 72%, 61% | 68% ± 0.4% |
-| a teacher, copied            | 88%, 68%, 88%           | 81% ± 0.8% | 88%, 70%, 87%, 90%, 81% | 83% ± 0.9% |
+| 40 steps in every market          | Seed 12, markets 0 to 2 | on average | Seed 11, markets 0 to 4 | on average |
+| --------------------------------- | ----------------------- | ---------- | ----------------------- | ---------- |
+| the results of every window       | 60%, 68%, 65%           | 64% ± 1.2% | 60%, 70%, 70%, 72%, 65% | 67% ± 0.5% |
+| a teacher, charges as before      | 67%, 71%, 67%           | 68% ± 0.7% | 67%, 73%, 70%, 72%, 61% | 68% ± 0.4% |
+| a teacher, copied                 | 88%, 68%, 88%           | 81% ± 0.8% | 88%, 70%, 87%, 90%, 81% | 83% ± 0.9% |
+| a teacher, copied, starting again | 88%, 73%, 88%           | 83% ± 1.0% | 88%, 76%, 87%, 91%, 78% | 84% ± 0.9% |
 
 The averages alone bring four points and one. Copying them brings 13 and 15 more. In its last market the stand-in that
 copies trades 58 and 53% of the real setups. With the results of every window it trades 33 and 31%. It pays for that
 with traps: it stays out of 93 and 92% of them instead of 97 and 99%. One market gains nothing. It is the second one,
-right after the first promotion, with 68 and 70%. The language model has the same weak spot, see below.
+right after the first promotion, with 68 and 70%. The language model has the same weak spot, see below. The last row
+belongs to a way out that is described there.
 
 **The language model, with the same two seeds.** Settings, warm starts and first markets are those of the runs that
 learn the gap. Only the lesson is new:
@@ -620,16 +622,61 @@ does not help to switch it off there. The first tests had three times as many wi
 layer on windows that the solve had not seen. So a layer like this must be solved again whenever the weights have moved,
 the model must train without it, and it needs an exam of its own before it is used.
 
-**Starting again at a promotion, tested and not built.** The first check has a second finding. Its 40 steps without a
-layer earned +0.057 and +0.063 and left 64 and 89% of the traps alone. The runs earned +0.029 and +0.047 in these same
-steps. The check starts from the champion, which holds the averaged weights, with a fresh optimizer. A run goes on from
-the weights that it was training and keeps its optimizer as it is. Repeated, the check earned +0.059 and +0.063. With an
-optimizer that had first seen 20 steps of the market before, without moving a weight, it earned +0.035 with seed 11 and
-+0.068 with seed 12. So a fresh optimizer does not always matter, but all four tries with it came out well, and one of
-the two without it did not. In the stand-in a fresh optimizer brings three to four points in the second market, going on
-from the champion one, and both together five, give or take one. Starting an optimizer again when the problem changes is
-known to help [an agent that learns Atari games](https://arxiv.org/abs/2306.17833). Why it helps here is not shown. The
-teacher of these checks knew the real costs, and the checks are not in this repository.
+**Starting again at a promotion, built and no better** *(settings `restart`)*. The first check has a second finding. Its
+40 steps without a layer earned +0.057 and +0.063 and left 64 and 89% of the traps alone. The runs earned +0.029 and
++0.047 in these same steps. The check starts from the champion, which holds the averaged weights, with a fresh
+optimizer. A run goes on from the weights that it was training and keeps its optimizer as it is. Repeated, the check
+earned +0.059 and +0.063 and left 89 and 86% of the traps alone. With an optimizer that had first seen 20 steps of the
+market before, without moving a weight, it earned +0.035 with seed 11 and +0.068 with seed 12 and left 17 and 94%
+alone. In the stand-in, starting again brings five and six points in the second market, see the last row of the table
+above. In its other markets it changes little, between three points less and one more. And starting an optimizer again
+when the problem changes is known to help [an agent that learns Atari games](https://arxiv.org/abs/2306.17833).
+
+So it was built. With `restart = true` the training goes on from the champion after every promotion, and the policy gets
+a new optimizer. Both seeds ran again with nothing else changed:
+
+| 40 steps after a promotion       | Seed 12, goes on | starts again | Seed 11, goes on | starts again |
+| -------------------------------- | ---------------- | ------------ | ---------------- | ------------ |
+| Step 80, stays out of the traps  | 34%              | 28%          | 22%              | 29%          |
+| Step 80, of a perfect copy       | 69%              | 78%          | 47%              | 50%          |
+| Step 120, stays out of the traps | 97%              | 97%          | 96%              | 95%          |
+| Step 120, of a perfect copy      | 101%             | 85%          | 95%              | 89%          |
+| Step 160, stays out of the traps | 87%              | 97%          | 90%              | 92%          |
+| Step 160, of a perfect copy      | 106%             | 80%          | 90%              | 91%          |
+
+It is no better. Each champion makes its own market, so the two ways are compared by shares and not by rewards. At step
+80, where the gap is, the new runs stay out of 28 and 29% of the new traps and the runs before out of 34 and 22%. An
+exam has 29 to 38 of these traps, so one share is good to about eight points. The later exams show no gain either. With
+seed 12 the new run earns a smaller share of a perfect copy there, with seed 11 about the same. An exam knows its reward
+to 0.004 to 0.010, which is 12 to 20 of these points, so the exams cannot tell the two ways apart.
+
+With a new optimizer the checks were four tries from two champions, with a teacher that knows the real costs, and all
+four came out well. The same 40 steps were then taken four more times, through the code of the runs: from the champion
+of step 40 of the earlier run with seed 12 and from the one of the new run, each with a teacher that knows the costs
+and with the teacher of the runs, which learns them. From the earlier champion they left 57 and 23% of the traps alone,
+from the new one 17 and 52%. So the same 40 steps from the same champion end anywhere between 23 and 89%, and four good
+tries in a row were luck. Whether the teacher matters is open. With one that knows the costs, six of all eight tries
+left more than half of the traps alone. With the one that learns them, one of two did, and none of the five runs. But
+the two lessons are almost the same, they differ by 0.003 nats in the traps, and each teacher won one of the two direct
+comparisons.
+
+The exam at step 80 comes while the model is still learning the traps, and catches it early or late. In the try that
+ended at 57% its chance to stay out of a trap in training was 79% in the last ten steps. In the three others it was 23
+to 47%. A steadier measure is this chance over all 40 steps, in the 40 to 51 training windows of a run that are traps
+and that its store keeps. It is 35, 43 and 30% in the three runs that go on, the first run with seed 12 among them, and
+27 and 30% in the two that start again. Each is good to four points, and the lesson asks for 80 to 83%. By this measure
+too nothing is gained.
+
+A new optimizer also starts with a jolt. Its first step moves every weight by the full rate, whatever the gradient
+says. After the first promotion the gradient one step later was 114 and 115 in the two runs, where the steps around it
+have 14 to 31, and the policy was 4.2 and 4.0 nats away from an undecided one, against 1.3 to 2.0 around it. Another
+step later it was back. The loss for leaving the reply format went over 0.2 in ten and eleven steps after the first
+four, against eight and six in the runs that go on. Every order of every exam was finished.
+
+So the gap stays, and it belongs to the first market that has traps. Forty steps later, in the next market, all five
+runs stay out of 95 to 98% of its traps. From then on a champion takes them along: those of step 120 and 160 stay out
+of 83 to 96% of the traps of their next market before they have trained in it. The checks are not in this repository.
+The two runs are, as recordings.
 
 What this does not show:
 
@@ -730,4 +777,5 @@ Mac, a hosted model on GPUs, and five softmax heads that run the whole loop in s
 classical baseline. On tasks this small it is a serious competitor.
 
 What differs behind the seam: a hosted service keeps its weights to itself. So the page shows one storey for the
-whole model, and exams grade the newest weights instead of an average.
+whole model, and exams grade the newest weights instead of an average. Starting again at a promotion is not written for
+it either: there is no average to go on from, and its optimizer would have to be started again at the service.

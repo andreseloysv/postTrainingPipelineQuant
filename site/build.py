@@ -36,6 +36,7 @@ AGAIN = "qwen3-seed-11-warm.json.gz"  # the same training with another seed
 OLDER = "qwen3-seed-12.json.gz"  # the first seed, before the warm start wrote one of the answers
 EVERY = "qwen3-seed-12-orders.json.gz", "qwen3-seed-11-orders.json.gz"  # both seeds, with every order graded
 TAUGHT = ("gap-seed-12.json.gz", "teacher-seed-12.json.gz"), ("gap-seed-11.json.gz", "teacher-seed-11.json.gz")  # and with a teacher
+STARTS = ("teacher-seed-12.json.gz", "restart-seed-12.json.gz"), ("teacher-seed-11.json.gz", "restart-seed-11.json.gz")  # and starting again when promoted
 EXAMPLE = {"step": 48, "window": 2}  # its six answers disagree
 LOOP = (279, 281)  # around a promotion
 # img/loop.webp and img/og.jpg show the moment before these steps. Take them again when the steps change.
@@ -344,6 +345,27 @@ def with_a_teacher(alone: Run, taught: Run) -> str:
     return table([f"Seed {alone.config['seed']}, {alone.steps} steps", "Single windows", "A teacher"], rows)
 
 
+def after_promotions(run: Run) -> list[dict]:
+    """The exams in the markets that a promotion has made, each 40 steps after the last one: which share of the reward of
+    a perfect copy of its lesson the model earns there, and in which share of the traps it stays out."""
+    out = {step: share for step, share, _ in traps(run)}
+    return [{"step": e["step"], "score": e["score"], "copy": e["score"] / e["teacher"], "out": out[e["step"]]} for e in run.exams() if e["generation"]]
+
+
+def starting_again(goes: Run, starts: Run) -> str:
+    """The same seed and the same lesson. After a promotion one run goes on as it is, the other one starts again from its
+    champion with a new optimizer."""
+    setting = {"name": "", "says": "", "rl": {}}
+    assert goes.config | setting == starts.config | setting
+    assert goes.config["rl"] | {"restart": True} == starts.config["rl"] and not goes.config["rl"].get("restart")  # nothing else is different
+    rows = []
+    for a, b in zip(after_promotions(goes), after_promotions(starts), strict=True):
+        assert a["step"] == b["step"]
+        rows.append([f"Step {a['step']}, stays out of the traps", percent(a["out"]), percent(b["out"])])
+        rows.append([f"Step {a['step']}, of a perfect copy", percent(a["copy"]), percent(b["copy"])])
+    return table([f"Seed {goes.config['seed']}, 40 steps after a promotion", "Goes on", "Starts again"], rows)
+
+
 def copied(run: Run) -> dict:
     """The last exam of a run with a teacher: what the model traded there, and what its teacher would have."""
     exam = run.exams()[-1]
@@ -512,6 +534,7 @@ def build(folder: Path) -> None:
 
     every = [runs[file] for file in EVERY]
     taught = [[runs[file] for file in pair] for pair in TAUGHT]
+    starts = [[runs[file] for file in pair] for pair in STARTS]
 
     shutil.copytree(PAGE, folder / "replay")
     page = folder / "replay/index.html"
@@ -555,6 +578,9 @@ def build(folder: Path) -> None:
         "taught.windows": f"{taught[0][1].config['rl']['teacher']:,}",
         "taught.alike": alike(taught[0][1]),
         "taught.runs": f'<a href="replay/?run={TAUGHT[0][1]}&amp;speed=64">seed 12</a> and <a href="replay/?run={TAUGHT[1][1]}&amp;speed=64">seed 11</a>',
+        "starts.first": starting_again(*starts[0]),
+        "starts.second": starting_again(*starts[1]),
+        "starts.runs": f'<a href="replay/?run={STARTS[0][1]}&amp;speed=64">seed 12</a> and <a href="replay/?run={STARTS[1][1]}&amp;speed=64">seed 11</a>',
         **trapped(shown),
         **rivals(shown, fast),
         **before_and_now(older, shown),
