@@ -35,6 +35,12 @@ def main(argv: list[str] | None = None) -> None:
     run.add_argument("--stream", action="store_true", help=argparse.SUPPRESS)  # for runner.py
     run.set_defaults(do=_run)
 
+    research = commands.add_parser("research", help="teach a model to name the next law of a real market")
+    research.add_argument("--learner", choices=("words", "numbers"), default="words", help="the language model, or a small reader in its place")
+    research.add_argument("--steps", type=int, default=320)
+    research.add_argument("--seed", type=int, default=1)
+    research.set_defaults(do=_research)
+
     runs = commands.add_parser("runs", help="list stored runs")
     runs.set_defaults(do=_runs)
 
@@ -43,7 +49,7 @@ def main(argv: list[str] | None = None) -> None:
     export.add_argument("target", type=Path, help="a new folder, or a file that ends in .json or .json.gz")
     export.set_defaults(do=_export)
 
-    for command in (page, run, runs, export):
+    for command in (page, run, research, runs, export):
         command.add_argument("--folder", type=Path, default=Path("runs"), help="where runs are stored")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(line_buffering=True)  # so that a log file shows progress too
@@ -83,7 +89,19 @@ def _run(args) -> None:
     config = load(path, steps=args.steps, seed=args.seed)
     if lacks := configs.missing(config):
         sys.exit(f"reflexive: {lacks}")
-    store, enough = _store(args), threading.Event()
+    store = _store(args)
+    pipeline = Pipeline(config, store, args.folder, _until_told())
+    if args.stream:
+        print(json.dumps({"run": pipeline.run_id}), flush=True)
+        store.subscribe(lambda event: event["type"] == "text" and print(json.dumps(event), flush=True))
+    else:
+        store.subscribe(_say)
+    pipeline.run()
+
+
+def _until_told() -> threading.Event:
+    """Set when somebody asks the run to stop. Asked twice, the program ends at once."""
+    enough = threading.Event()
 
     def stop(number, frame) -> None:
         if enough.is_set():
@@ -93,13 +111,16 @@ def _run(args) -> None:
 
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
-    pipeline = Pipeline(config, store, args.folder, enough)
-    if args.stream:
-        print(json.dumps({"run": pipeline.run_id}), flush=True)
-        store.subscribe(lambda event: event["type"] == "text" and print(json.dumps(event), flush=True))
-    else:
-        store.subscribe(_say)
-    pipeline.run()
+    return enough
+
+
+def _research(args) -> None:
+    from reflexive.research.study import Settings, Study, say
+
+    store = Store(args.folder / "research.db")  # its events are others than those of the trading runs
+    store.subscribe(say)
+    rate = {} if args.learner == "words" else {"rate": 0.02}
+    Study(Settings(learner=args.learner, steps=args.steps, seed=args.seed, **rate), store, args.folder, _until_told()).run()
 
 
 def _say(event: dict) -> None:

@@ -73,6 +73,9 @@ class Policy(Protocol):
         """Accumulate gradients as well, but from all replies to a context instead of sampled ones. Also
         returns the log-probability of every reply, per lesson and choice."""
 
+    def weigh(self, lessons: Sequence[Lesson]) -> list[list[np.ndarray]]:
+        """The log-probability of every reply as `learn` returns it, without learning. Only the researcher needs it."""
+
     def optim_step(self, lr: float, max_grad_norm: float) -> dict[str, float]:
         """Apply the accumulated gradients."""
 

@@ -112,7 +112,7 @@ class MLXPolicy(Chat):
 
     # training -------------------------------------------------------------------------------
 
-    def _microbatches(self, data: Sequence[Datum | Lesson]) -> Iterator[list[int]]:
+    def _microbatches(self, data: Sequence[Datum | Lesson], budgets: int = 1) -> Iterator[list[int]]:
         """Yields indices into `data`. Replies to the same prompt go together, because their prompt is
         then computed only once. A batch closes when it would exceed the token budget, or when a fresh
         one is cheaper."""
@@ -121,7 +121,7 @@ class MLXPolicy(Chat):
         for i in sorted(range(len(data)), key=lambda i: (data[i].context, len(data[i].tokens))):
             joined = _cost([data[k] for k in (*batch, i)])
             alone = _cost([data[i]])
-            if batch and (joined > self.settings.tokens_per_microbatch or joined > cost + alone):
+            if batch and (joined > budgets * self.settings.tokens_per_microbatch or joined > cost + alone):
                 yield batch
                 batch, joined = [], alone
             batch.append(i)
@@ -222,12 +222,23 @@ class MLXPolicy(Chat):
             mx.eval(self._grads, value, logp, lost)
             total += value.item()
             format_ += lost.item() / len(lessons)
-            rest = iter(np.array(logp))
-            for i in batch:
-                learned[i] = [np.array(list(islice(rest, len(c.replies)))) for c in lessons[i].tree.choices]
+            _hand_out(np.array(logp), lessons, batch, learned)
         mx.clear_cache()
         read = float(sum(len(lesson.tokens) for lesson in lessons))
         return {"loss": total, "format": format_, "tokens": read}, learned
+
+    def weigh(self, lessons: Sequence[Lesson]) -> list[list[np.ndarray]]:
+        """Nothing is kept for a gradient, so more fits into memory at once."""
+        guard.check()
+        mlx_tree.any_position(self._model)
+        weighed: list[list[np.ndarray]] = [[] for _ in lessons]
+        for batch in self._microbatches(lessons, 4):
+            chosen = [lessons[i] for i in batch]
+            logp, _ = mlx_tree.read(self._model, self._logits, mlx_tree.arrays(chosen, _worth_sharing(chosen), Aim(0.0, 1.0)))
+            mx.eval(logp)
+            _hand_out(np.array(logp), lessons, batch, weighed)
+        mx.clear_cache()
+        return weighed
 
     def optim_step(self, lr: float, max_grad_norm: float) -> dict[str, float]:
         grads, norm = optim.clip_grad_norm(self._grads, max_grad_norm)
@@ -289,6 +300,13 @@ class MLXPolicy(Chat):
 
     def load(self, path: Path) -> None:
         self.set_state(mx.load(str(path / "adapters.safetensors")))
+
+
+def _hand_out(logp: np.ndarray, lessons: Sequence[Lesson], batch: Sequence[int], out: list[list[np.ndarray]]) -> None:
+    """A batch gives one row of numbers. Every choice of every lesson gets its own again."""
+    rest = iter(logp)
+    for i in batch:
+        out[i] = [np.array(list(islice(rest, len(c.replies)))) for c in lessons[i].tree.choices]
 
 
 def _optimizer() -> optim.Adam:
