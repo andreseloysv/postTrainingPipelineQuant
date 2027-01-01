@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from reflexive.research.laws import NAMES, SPANS, USES, quantity
-from reflexive.research.steps import LEVELS, LINES, NONE, OF, SHOWN, Step
+from reflexive.research.steps import LEVELS, LINES, NONE, OF, PLOTS, SHOWN, Step
 from reflexive.rl.tree import Aim, Choice, choice_loss
 
 
@@ -21,15 +21,43 @@ def earned(steps: Sequence[Step], named: np.ndarray) -> np.ndarray:
 
 
 def fixed_list(lessons: Sequence[Step]):
-    """What every law paid in the lessons on average, with as many laws known. It names what paid most and reads nothing."""
-    table = np.full((max(len(s.known) for s in lessons) + 1, NONE + 1), -np.inf)
-    for depth in range(len(table)):
-        some = [s for s in lessons if len(s.known) == depth and not s.shuffled and not s.planted]
-        there = np.array([s.open for s in some])
-        total, seen = np.where(there, [s.pays for s in some], 0).sum(axis=0), there.sum(axis=0)
-        table[depth, seen > 9] = total[seen > 9] / seen[seen > 9]
-    table[:, NONE] = 0
-    return lambda steps: table[[min(len(s.known), len(table) - 1) for s in steps]]
+    """What every law paid in the lessons on average, with as much known. It names what paid most and reads nothing."""
+    table = np.full((2, max(len(s.known) for s in lessons) + 1, NONE + 1), -np.inf)
+    for house, depth in np.ndindex(*table.shape[:2]):
+        some = [s for s in lessons if s.house == house and len(s.known) == depth and not s.shuffled and not s.planted]
+        there = np.array([s.open for s in some]).reshape(-1, NONE + 1)
+        total, seen = np.where(there, np.array([s.pays for s in some]).reshape(there.shape), 0).sum(axis=0), there.sum(axis=0)
+        table[house, depth, seen > 9] = total[seen > 9] / seen[seen > 9]
+    table[..., NONE] = 0
+    return lambda steps: np.array([table[int(s.house), min(len(s.known), table.shape[1] - 1)] for s in steps])
+
+
+def first_line(lessons: Sequence[Step], scale: float):
+    """Names the law that stands out most in the notes, or none if it does not stand out enough. How much is enough is the one
+    number that it takes from the lessons, one without the house model and one with it. Whoever reads should do better than this."""
+    shown = np.unique(PLOTS)
+
+    def look(steps: Sequence[Step]) -> np.ndarray:
+        out = np.full((len(steps), NONE + 1), -np.inf)
+        out[:, shown] = [np.where(s.open[shown], np.abs(s.clear[shown]), -np.inf) for s in steps]
+        return out
+
+    def enough(some: Sequence[Step]) -> float:
+        if not some:
+            return np.inf
+        clear = look(some)
+        brings = np.array([rewards(s.pays, scale)[k] for s, k in zip(some, clear.argmax(axis=1), strict=True)])
+        order = np.argsort(-clear.max(axis=1))
+        return clear.max(axis=1)[order][np.cumsum(brings[order]).argmax()]
+
+    least = [enough([s for s in lessons if s.house == house]) for house in (False, True)]
+
+    def scores(steps: Sequence[Step]) -> np.ndarray:
+        out = look(steps)
+        out[:, NONE] = [least[s.house] for s in steps]
+        return out
+
+    return scores
 
 
 def full_search(steps: Sequence[Step]) -> np.ndarray:
@@ -63,8 +91,9 @@ _LINE = np.eye(len(LINES))[OF]
 
 
 class Reader:
-    """What somebody would write by hand in place of a language model: it gets the same notes as numbers, 700 of them per law that
-    a person has thought out, and learns one weight for each. It has a memory for the names that it met in the lessons, too."""
+    """What somebody would write by hand in place of a language model: it gets the same notes as numbers, 226 of them per law that
+    a person has thought out, and learns one weight for each. It has a memory for the names that it met in the lessons, too, and a
+    second set of weights for when the house model is known."""
 
     def __init__(self):
         self._w = np.zeros(self._rows(_EMPTY).shape[1])
@@ -97,24 +126,25 @@ class Reader:
         path.mkdir(parents=True, exist_ok=True)
         np.save(path / "reader.npy", self._w)
 
-    def __call__(self, steps: Sequence[Step]) -> np.ndarray:
-        return np.array([self._rows(s) @ self._w for s in steps])
+    def __call__(self, steps: Sequence[Step], names: bool = True) -> np.ndarray:
+        return np.array([self._rows(s, names) @ self._w for s in steps])
 
     @staticmethod
-    def _rows(s: Step) -> np.ndarray:
+    def _rows(s: Step, names: bool = True) -> np.ndarray:
         plots = s.plots / LEVELS * s.there[:, None]
         own, seen, one = plots[OF, _NEAREST], np.abs(plots), np.ones(len(NAMES))
         most, top, deep = seen.max(axis=1)[OF], max(seen.max(), 1e-9), len(s.known) / 8
         same = np.bincount(OF[list(s.known)], minlength=len(LINES))[OF]
-        state = np.column_stack([one, np.abs(own), own**2, own, most, most >= top - 1e-9, np.abs(own) >= top - 1e-9,
+        first, second = (np.isin(OF, s.order[i : i + 1]) for i in (0, 1))
+        state = np.column_stack([one, np.abs(own), own**2, own, most, first, first & (np.abs(own) >= most - 1e-9), second,
                                  np.minimum(same, 2), np.abs(own) * (same == 0), deep * one, top * one])
-        about = np.column_stack([one, _SPAN, _USE, _CLOCK, _CROWD])
+        about = np.column_stack([one, _SPAN, _USE, _CLOCK, _CROWD * names])
         by_name = np.column_stack([one, np.abs(own), same > 0, deep * one])
-        rows = [(a[:, :, None] * b[:, None, :]).reshape(len(NAMES), -1) for a, b in ((about, state), (_LINE, by_name))]
+        rows = [(a[:, :, None] * b[:, None, :]).reshape(len(NAMES), -1) for a, b in ((about, state), (_LINE * names, by_name))]
         none = np.array([1, top, top**2, deep, deep * top, most.mean()])
         out = np.zeros((NONE + 1, sum(r.shape[1] for r in rows) + len(none)), np.float32)
         out[:NONE, : -len(none)], out[NONE, -len(none) :] = np.hstack(rows), none
-        return out
+        return np.hstack([out * (not s.house), out * s.house])
 
 
 _EMPTY = Step((), 0, 0, (), np.ones(len(LINES), bool), np.zeros(NONE), np.zeros(NONE + 1), np.zeros(NONE + 1), (), False)

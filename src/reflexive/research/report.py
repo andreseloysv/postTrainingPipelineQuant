@@ -30,7 +30,7 @@ def results(store: Store, runs: list[int], folder: Path) -> dict:
     worlds = started[runs[0]]["settings"]["exam_worlds"]
     with Workers() as workers:
         real = workers.steps(real_steps, [(i, 1, "exam") for i in range(worlds)])
-        hidden = {kind: workers.steps(hidden_step, [(i, 3, "exam", kind, 0.2) for i in range(worlds * 2 // 3)]) for kind in KINDS}
+        hidden = {kind: workers.steps(hidden_step, [(i, 3, "exam", kind, STRENGTHS[2]) for i in range(worlds // 8)]) for kind in KINDS}
     saved = {run: np.load(folder / "research" / f"run-{run}" / "exam.npz") for run in runs}
     return {
         "laws": len(NAMES), "price": PRICE, "who": who, "strengths": STRENGTHS, "tries": TRIES, "moments": len({s.moment for s in real}),
@@ -40,11 +40,14 @@ def results(store: Store, runs: list[int], folder: Path) -> dict:
         "hidden": {kind: {name: [[exams[run][f"{kind} {s}", name]["hidden"] if s else _for_nothing(exams[run][f"{kind} {s}", name], hidden[kind]) for run in runs]
                                  for s in STRENGTHS] for name in who} for kind in KINDS},
         "silent": {name: [float(np.mean(exams[run]["shuffled", name]["silent"])) for run in runs] for name in who},
-        "alone": {part: [_alone(name, [alone[run][part, name] for run in runs]) for name in who] for part in ("exam", "shares", "coins, short")},
+        "house": [_real(name, [exams[run]["real, house", name] for run in runs], [exams[run]["real, house", "learner"] for run in runs]) for name in who],
+        "no_names": [_real(name, [exams[run]["no names", name] for run in runs], [exams[run]["real", name] for run in runs]) for name in ("learner", "small reader")],
+        "alone": {part + after: [_alone(name, [alone[run][part + after, name] for run in runs]) for name in (*who, *["house model"] * (not after))]
+                  for part in ("exam", "shares", "coins, same months") for after in ("", ", house")},
         "chosen": {name: _tries(real, [saved[run][f"{name}, real"] for run in runs]) for name in ("learner", "small reader", "fixed list")}
         | {"chance": _tries(real, [np.random.default_rng(k).random((len(real), NONE + 1)) for k in range(10)])},
-        "questions": [_question(s, saved[runs[0]]["learner, real"][k]) for k, s in enumerate(real[: 3 * DEPTH])]
-        + [_question(s, saved[runs[0]][f"learner, {kind} 0.2"][k]) for kind, steps in hidden.items() for k, s in enumerate(steps[:6])],
+        "questions": [_question(s, saved[runs[0]]["learner, real"][k]) for k, s in enumerate(real[:24])]
+        + [_question(s, saved[runs[0]][f"learner, {kind} {STRENGTHS[2]}"][k]) for kind, steps in hidden.items() for k, s in enumerate(steps[:6])],
     }
 
 
@@ -67,11 +70,11 @@ def _error(x: np.ndarray, moment: np.ndarray) -> float:
 def _real(name: str, exams: list[dict], learner: list[dict]) -> dict:
     pays, mine = (np.mean([e["pays"] for e in some], axis=0) for some in (exams, learner))
     known, moment = np.array(exams[0]["known"]), np.array(exams[0]["moment"])
-    late = known > 0  # everybody finds the first law
     return {
-        "who": name, "by_step": [pays[known == k].mean() for k in range(DEPTH)], "late": pays[late].mean(), "late_error": _error(pays[late], moment[late]),
-        "behind": (mine - pays)[late].mean(), "behind_error": _error((mine - pays)[late], moment[late]),
-        "runs": [float(np.mean(np.array(e["pays"])[late])) for e in exams],
+        "who": name, "by_step": [pays[known == k].mean() if (known == k).any() else None for k in range(DEPTH)], "pays": pays.mean(), "error": _error(pays, moment),
+        "behind": (mine - pays).mean(), "behind_error": _error(mine - pays, moment),
+        "behind_runs": [float(np.mean(np.subtract(a["pays"], b["pays"]))) for a, b in zip(learner, exams, strict=True)],
+        "runs": [float(np.mean(e["pays"])) for e in exams], "silent": float(np.mean([e["silent"] for e in exams])),
     }
 
 
@@ -90,14 +93,13 @@ def _alone(name: str, exams: list[dict]) -> dict:
 def _tries(steps: list[Step], scores: list[np.ndarray]) -> list[float]:
     """Somebody says which laws to try on the past, and the best of them counts, or none if all of them look bad."""
     free, seems, out = np.array([s.open[:-1] for s in steps]), np.array([s.seems[:-1] for s in steps]), []
-    late = np.array([len(s.known) > 0 for s in steps])
     for k in TRIES:
         got = []
         for score in scores:
             liked = np.where(free, score[:, :-1], -np.inf)
             tried = (np.argsort(np.argsort(-liked, axis=1), axis=1) < k) & free
             named = rivals.choose(steps, np.column_stack([np.where(tried, seems, -np.inf), np.zeros(len(steps))]))
-            got.append(rivals.earned(steps, named)[late].mean())
+            got.append(rivals.earned(steps, named).mean())
         out.append(float(np.mean(got)))
     return out
 

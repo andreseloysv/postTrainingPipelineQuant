@@ -11,9 +11,10 @@ from dataclasses import dataclass
 import numpy as np
 
 from reflexive.research.laws import BLIND, CLOCKS, NAMES, ORDER_FLOW, PLACE, QUANTITIES, USES, quantity
-from reflexive.research.worlds import Library, World, explained, invent, offers, shuffle
+from reflexive.research.worlds import Library, World, explained, invent, offers, shuffle, start_from
 
 DEPTH = 8  # laws that a programme may have at most; on real prices four or five pay
+EACH = 2  # questions about every world of a gate or an exam
 NONE = len(NAMES)  # to name no law: costs nothing, explains nothing
 SHOWN = ("hours", "day", "week")  # the spans that the notes speak of
 LINES = (*QUANTITIES, *(f"the clock, {c}" for c in CLOCKS))
@@ -23,7 +24,7 @@ PLOTS = np.array([
     for line in LINES
 ])
 LEVELS = 9
-_CUTS = 3 * 1.55 ** np.arange(LEVELS)  # t-values from 3 to 100
+_CUTS = 1.5 * 1.58 ** np.arange(LEVELS)  # t-values from 1.5 to 58
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ class Step:
     seems: np.ndarray  # [laws + 1]
     planted: tuple[tuple[str, float], ...]
     shuffled: bool
+    house: bool = False  # the house model is known, too
 
     @property
     def plots(self) -> np.ndarray:
@@ -47,6 +49,12 @@ class Step:
         that is shown, and then the same for when it is far from usual, on either side."""
         t = self.clear[PLOTS]
         return (np.sign(t) * np.searchsorted(_CUTS, np.abs(t))).astype(int)
+
+    @property
+    def order(self) -> np.ndarray:
+        """The lines that can be read, the one with the clearest law first. One digit leaves ties, this has none."""
+        clearest = np.abs(self.clear[PLOTS]).max(axis=1)
+        return np.argsort(np.where(self.there, -clearest, np.inf), kind="stable")[: self.there.sum()]
 
     @property
     def open(self) -> np.ndarray:
@@ -60,7 +68,7 @@ def step(world: World, known: Sequence[int], there: np.ndarray | None = None) ->
     found = offers(world, list(known))
     there = np.ones(len(LINES), bool) if there is None else there
     return Step(world.coins, world.start, world.moment, tuple(known), there, found.clear,
-                np.append(found.pays, 0.0), np.append(found.seems, 0.0), world.planted, world.shuffled)
+                np.append(found.pays, 0.0), np.append(found.seems, 0.0), world.planted, world.shuffled, world.house)
 
 
 def path(world: World, rng: np.random.Generator, there: np.ndarray | None = None, depth: int = DEPTH) -> list[Step]:
@@ -75,10 +83,11 @@ def path(world: World, rng: np.random.Generator, there: np.ndarray | None = None
     return steps
 
 
-def lesson_steps(library: Library, number: int, seed: int, hidden: tuple[str, ...] = ORDER_FLOW, invented: float = 0.5, null: float = 0.15) -> list[Step]:
+def lesson_steps(library: Library, number: int, seed: int, hidden: tuple[str, ...] = ORDER_FLOW, invented: float = 0.5, null: float = 0.15, house: float = 0.4) -> list[Step]:
     """One world to learn from. Some lines are missing, the `hidden` ones always. In many worlds somebody has invented one or two
-    laws, and in a few the hours are shuffled, so that nothing is left to find."""
+    laws, in a few the hours are shuffled, so that nothing is left to find, and in some the house model is known."""
     world, rng = library.draw("lessons", number, seed)
+    world = start_from(world, library.house) if rng.random() < house else world
     there, usual = np.zeros(len(LINES), bool), [i for i, line in enumerate(LINES) if line not in hidden and not line.startswith("the clock")]
     there[rng.choice(usual, rng.integers(5, len(usual) + 1), replace=False)] = True
     there[[i for i, line in enumerate(LINES) if line.startswith("the clock")]] = rng.random() < 0.8
@@ -86,15 +95,19 @@ def lesson_steps(library: Library, number: int, seed: int, hidden: tuple[str, ..
     if lot < null:
         world = shuffle(world, rng)
     elif lot < null + invented:
-        laws = rng.choice(np.flatnonzero(there[OF]), rng.integers(1, 3), replace=False)
+        # The quantity comes first, then one of its laws: a clock has only one and would hardly ever be drawn
+        laws = [rng.choice(np.flatnonzero(OF == line)) for line in rng.choice(np.flatnonzero(there), rng.integers(1, 3), replace=False)]
         world = invent(world, {NAMES[k]: float(rng.choice([-1, 1]) * rng.uniform(0.05, 0.4)) for k in laws})
     return path(world, rng, there)
 
 
-def real_steps(library: Library, number: int, seed: int, part: str, shuffled: bool = False) -> list[Step]:
-    """One world to be examined in, with everything that can be read."""
+def real_steps(library: Library, number: int, seed: int, part: str, shuffled: bool = False, house: bool = False) -> list[Step]:
+    """One world to be examined in, with everything that can be read. Two questions are enough: what is known differs from step to
+    step, but the coin and its months stay the same, and more worlds tell more than more questions about one."""
     world, rng = library.draw(part, number, seed)
-    return path(shuffle(world, rng) if shuffled else world, rng)
+    world = start_from(world, library.house) if house else world
+    steps = path(shuffle(world, rng) if shuffled else world, rng)
+    return [steps[i] for i in np.sort(rng.choice(DEPTH, EACH, replace=False))]
 
 
 KINDS = {
@@ -104,28 +117,25 @@ KINDS = {
 }
 
 
-def hidden_step(library: Library, number: int, seed: int, part: str, kind: str, strength: float, known: int = 4) -> list[Step]:
-    """What the market itself holds is known. Then somebody hides a law in its prices, or hides none (strength 0)."""
+def hidden_step(library: Library, number: int, seed: int, part: str, kind: str, strength: float) -> list[Step]:
+    """The house model is known, so nothing is left to find. Then somebody hides a law in the prices, or hides none (strength 0)."""
     world, rng = library.draw(part, number, seed)
-    laws: list[int] = []
-    for _ in range(known):
-        laws.append(int(step(world, laws).seems[:-1].argmax()))
-    law = str(rng.choice([n for n in KINDS[kind] if PLACE[n] not in laws]))
+    law = str(rng.choice(KINDS[kind]))
     if strength:
         world = library.world(part, world.coins, world.start, {law: float(rng.choice([-1, 1]) * strength)})
-    return [step(world, laws)]
+    return [step(start_from(world, library.house), [])]
 
 
-def next_step(library: Library, number: int, seed: int, part: str, known: tuple[int, ...], shuffled: bool = False) -> list[Step]:
+def next_step(library: Library, number: int, seed: int, part: str, known: tuple[int, ...], house: bool = False) -> list[Step]:
     """The same world again, with the laws that somebody has named there so far."""
-    world, rng = library.draw(part, number, seed)
-    return [step(shuffle(world, rng) if shuffled else world, known)]
-
-
-def worth(library: Library, number: int, seed: int, part: str, known: tuple[int, ...]) -> float:
-    """What a finished programme explains in the months after."""
     world, _ = library.draw(part, number, seed)
-    return explained(world, list(known))
+    return [step(start_from(world, library.house) if house else world, known)]
+
+
+def worth(library: Library, number: int, seed: int, part: str, known: tuple[int, ...], house: bool = False) -> float:
+    """What a finished programme explains in the months after, on top of the house model if that was known."""
+    world, _ = library.draw(part, number, seed)
+    return explained(start_from(world, library.house) if house else world, list(known))
 
 
 _LIBRARY: Library | None = None
@@ -161,13 +171,13 @@ class Workers:
     def steps(self, make: Callable, jobs: Sequence[tuple], **settings) -> list[Step]:
         return [step for steps in self.all(make, jobs, **settings) for step in steps]
 
-    def programmes(self, choose: Callable[[list[Step]], np.ndarray], count: int, seed: int, part: str, depth: int = DEPTH) -> tuple[list[tuple[int, ...]], list[float]]:
+    def programmes(self, choose: Callable[[list[Step]], np.ndarray], count: int, seed: int, part: str, house: bool = False, depth: int = DEPTH) -> tuple[list[tuple[int, ...]], list[float]]:
         """Somebody does research alone in `count` worlds until nothing is worth naming. Returns the laws and what they explain."""
         known: list[tuple[int, ...]] = [()] * count
         going = list(range(count))
         for _ in range(depth):
-            named = choose(self.steps(next_step, [(i, seed, part, known[i]) for i in going])) if going else []
+            named = choose(self.steps(next_step, [(i, seed, part, known[i], house) for i in going])) if going else []
             for i, k in zip(going, named, strict=True):
                 known[i] += (int(k),) if k != NONE else ()
             going = [i for i, k in zip(going, named, strict=True) if k != NONE]
-        return known, self.all(worth, [(i, seed, part, known[i]) for i in range(count)])
+        return known, self.all(worth, [(i, seed, part, known[i], house) for i in range(count)])

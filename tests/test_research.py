@@ -4,17 +4,18 @@ import io
 import re
 import zipfile
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from reflexive.market import archive
 from reflexive.market.archive import Coin
-from reflexive.research import laws, notes, report, rivals, study
+from reflexive.research import laws, notes, pooled, report, rivals, study
 from reflexive.research import steps as research
 from reflexive.research.laws import NAMES, ORDER_FLOW, PLACE
 from reflexive.research.steps import LINES, NONE, OF
-from reflexive.research.worlds import PARTS, PRICE, Library, explained, group, hour, invent, offers, shuffle
+from reflexive.research.worlds import HOUSE, PARTS, PRICE, Library, density, explained, fit, group, hour, invent, offers, shuffle, start_from
 from reflexive.rl.tree import Aim
 from reflexive.store import Store, plain
 
@@ -47,7 +48,9 @@ def some_coins(groups: range, each: int, first: str = "2020-06-01") -> dict[str,
 
 @pytest.fixture(scope="module")
 def library():
-    return Library(some_coins(range(10), 2), some_coins(range(3), 1, "2026-04-01"))
+    library = Library(some_coins(range(10), 2), some_coins(range(3), 1, "2026-04-01"))
+    library.house = pooled.regression(SimpleNamespace(all=lambda make, jobs: [make(library, *job) for job in jobs]), 12, 0)
+    return library
 
 
 @pytest.fixture(scope="module")
@@ -84,7 +87,7 @@ def test_markets_of_the_other_kind_are_worlds_of_their_own(library):
 
 def test_a_hidden_law_is_the_one_that_pays(library, world):
     for law in ("the clock, Monday", "its turnover, day, plain", "eager buyers, week, either way"):
-        hidden = library.world("lessons", world.coins, world.start, {law: 0.4})
+        hidden = library.world("lessons", world.coins, world.start, {law: 0.6})
         known = [int(offers(world, []).seems.argmax())]
         found = offers(hidden, known)
         assert OF[found.seems.argmax()] == OF[PLACE[law]]
@@ -108,6 +111,21 @@ def test_the_quick_pay_is_close_to_the_exact_sum(world):
     for name in ("the clock, weekend", "its trend, day, plain", "the clock, Monday"):
         assert found.pays[PLACE[name]] == pytest.approx(explained(told, [PLACE[name]]) - none - PRICE, abs=1.5)
     assert none == 0
+
+
+def test_research_starts_where_the_house_model_ends(library):
+    """One regression for all coins helps on a coin that it has not seen, and what it says pays no more."""
+    worlds = [library.draw("gate", number, 1)[0] for number in range(4)]
+    gains = [pooled.explains(library, number, 1, "gate") for number in range(4)]
+    after = [start_from(world, library.house) for world in worlds]
+    assert np.mean(gains) > 3
+    assert np.mean([offers(w, []).pays.max() for w in after]) < np.mean([offers(w, []).pays.max() for w in worlds]) / 2
+    for gain, world, now in zip(gains, worlds, after, strict=True):
+        # The same sum in the units of what it expects
+        later = slice(world.past, None)
+        here, there = (density(w.move[0, later], fit(w, [])[-1]) for w in (world, now))
+        told = (there - library.house @ world.table[:, 0, later] - here)[world.traded[0, later]]
+        assert gain == pytest.approx(told.mean() * 1000, abs=0.2)
 
 
 def test_nothing_pays_when_the_hours_are_shuffled(world):
@@ -154,6 +172,10 @@ def test_every_answer_means_one_law_and_its_line_says_what_is_known_about_it(les
         lines = dict(re.findall(r"^([A-Z])\. .+: (.+)$", page.text, re.MULTILINE))
         most = [max(map(abs, map(int, re.findall(r"[+-]?\d", line)))) for line in lines.values()]
         assert most == sorted(most, reverse=True)
+        # Lines with the same highest digit are in order, too
+        clearest = np.abs(step.clear[research.PLOTS]).max(axis=1)[step.order]
+        assert len(lines) == len(step.order) == step.there.sum() and (np.diff(clearest) <= 0).all()
+        assert all(list(lines).index(reply.split()[-1]) == list(step.order).index(OF[k]) for k, reply in page.replies.items() if k != NONE)
         for k, reply in page.replies.items():
             *span, use, letter = reply.split() if k != NONE and LINES[OF[k]] != NAMES[k] else ("", "", reply)
             if use:
@@ -208,16 +230,17 @@ def test_a_whole_run_with_the_small_reader(library, tmp_path, monkeypatch):
         folder.mkdir(parents=True)
         for one in some.values():
             archive.save(one, folder)
+    np.save(HOUSE, library.house)
     events: list[dict] = []
     store = Store(":memory:")
     store.subscribe(events.append)
-    settings = study.Settings(learner="numbers", rate=0.02, steps=8, every=4, batch=4, gate_worlds=3, exam_worlds=3)
+    settings = study.Settings(learner="numbers", rate=0.02, steps=8, every=4, batch=4, gate_worlds=10, exam_worlds=8)
     assert study.Study(settings, store, tmp_path).run() == "finished"
     types = [event["type"] for event in events]
     assert types.count("learned") == 8 and types.count("gate") == 2 and types[-1] == "finished"
     parts = {event["part"] for event in events if event["type"] == "exam"}
-    assert {"real", "shuffled", "clock 0.0", "new column 0.4"} <= parts
-    alone = [event for event in events if event["type"] == "programme" and event["part"] == "shares"]
+    assert {"real", "real, house", "no names", "shuffled", "clock 0.0", "new column 0.6"} <= parts
+    alone = [event for event in events if event["type"] == "programme" and event["part"] in ("shares", "shares, house")]
     assert all(len(event["laws"]) == len(event["explains"]) == 3 for event in alone)
     for event in events:
         study.say(event)

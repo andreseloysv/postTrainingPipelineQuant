@@ -6,10 +6,12 @@ import { h, lines, mean, percent, plain, signed, svg, table } from "./dom.js";
 const WHO = {
   learner: ["the model", "var(--learning)"],
   "small reader": ["small reader, by hand", "var(--frozen)"],
+  "first line": ["clearest in the notes", "var(--accent)"],
   "full search": ["all 209 laws tried", "var(--search)"],
   "fixed list": ["fixed list", "var(--dim)"],
   "30 tries by lot": ["30 laws tried, by lot", "var(--dim)"],
   hindsight: ["hindsight", "var(--dim)"],
+  "house model": ["one regression for all coins", "var(--dim)"],
 };
 const name = (who) => WHO[who][0];
 const error = (value, spread) => `${signed(value)} ± ${plain(spread)}`;
@@ -153,7 +155,7 @@ function hidden({ hidden: kinds, strengths, silent }) {
 }
 
 function alone({ alone: parts }) {
-  const titles = { exam: "Coins it never saw", shares: "Shares, metals, energy and funds", "coins, short": "Coins with the same short history" };
+  const titles = { exam: "Coins it never saw", shares: "Shares, metals, energy and funds", "coins, same months": "Coins in the same months" };
   return section("alone", "Research alone",
     "From an empty list, each method names one law after the other until it says none. What the list explains in the months after counts, less 1 for every law.",
     h("div", { class: "three" }, Object.entries(parts).map(([part, rows]) => h("div", null, h("h3", null, titles[part]),

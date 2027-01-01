@@ -21,8 +21,9 @@ class Learner(Protocol):
 
     def learn(self, steps: Sequence[Step], aim: Aim, scale: float, rate: float, rng: np.random.Generator) -> dict[str, float]: ...
 
-    def scores(self, steps: Sequence[Step]) -> np.ndarray:
-        """[steps, laws + 1]: how much it likes every law, and none. What cannot be named there is minus infinity."""
+    def scores(self, steps: Sequence[Step], names: bool = True) -> np.ndarray:
+        """[steps, laws + 1]: how much it likes every law, and none. What cannot be named there is minus infinity.
+        Without `names` every quantity carries a name that was made up: what it knows by name is of no use then."""
 
     def get_state(self) -> Any: ...
 
@@ -38,8 +39,8 @@ class ByNumbers(Reader):
 
     name = "small reader, by hand"
 
-    def scores(self, steps: Sequence[Step]) -> np.ndarray:
-        return np.where([s.open for s in steps], self(steps), -np.inf)
+    def scores(self, steps: Sequence[Step], names: bool = True) -> np.ndarray:
+        return np.where([s.open for s in steps], self(steps, names), -np.inf)
 
 
 class ByWords:
@@ -62,9 +63,9 @@ class ByWords:
         metrics, _ = self.policy.learn(lessons, aim)
         return metrics | self.policy.optim_step(rate, 1.0)
 
-    def scores(self, steps) -> np.ndarray:
+    def scores(self, steps, names=True) -> np.ndarray:
         """Letters are drawn here, too, always the same ones for the same question."""
-        pairs = [self._lesson(step, np.random.default_rng([step.start, len(step.known), 7]), 0.0) for step in steps]
+        pairs = [self._lesson(step, np.random.default_rng([step.start, len(step.known), 7]), 0.0 if names else 1.0) for step in steps]
         out = np.full((len(steps), NONE + 1), -np.inf)
         for row, (_, laws), logp in zip(out, pairs, self.policy.weigh([lesson for lesson, _ in pairs]), strict=True):
             row[laws] = logp[0]

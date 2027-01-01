@@ -1,8 +1,16 @@
 """Pieces of the real market to do research in, and what a law is worth there.
 
-A world is one to three coins, a year of past and the four months after it. Somebody has already found some laws there. Name one
-more: its strength is fitted on the past, and it earns what it explains in the months after, in nats per 1,000 coin-hours, less
-the price that every law costs. A law that is known already explains nothing new, so research gets harder with every find.
+A world is a coin, four months of past and the four months after it. Somebody has already found some laws there. Name one more: its
+strength is fitted on the past, and it earns what it explains in the months after, in nats per 1,000 hours, less the price that
+every law costs. A law that is known already explains nothing new, so research gets harder with every find.
+
+Four months are little on purpose. With a year of past the law that stands out most is the right one, and nobody needs experience:
+a rule with one number did as well as all that could be learned. With two months it is the other way round, and who knows what
+usually pays on other coins has no need to look. In between it takes both.
+
+In some worlds the house model is known from the start: one regression for all coins, see pooled.py. Among these laws it leaves
+nothing to find on another coin, and the right answer is none. What is left are laws that somebody has hidden, and markets that
+are no coins.
 
 The parts never meet. Lessons come from some of the coins and end before 2024. The gate looks at other coins, up to May 2025.
 The exam looks at coins that neither has seen, from June 2025 on, after the language model was published. One more exam looks at
@@ -14,6 +22,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +31,7 @@ from reflexive.market import archive
 from reflexive.research import laws
 from reflexive.research.laws import MONTH, NAMES, PLACE
 
+HOUSE = Path("data/house.npy")  # the strengths of the house model, see pooled.py
 PRICE = 1.0  # what a law has to explain before it is worth having; about what the luckiest of 200 false ones seems to explain
 _TAILS = 3.0  # a Student t with three degrees of freedom: crashes are part of the market
 _INFO = 2 * _TAILS / (_TAILS + 3)  # what one hour can tell about the size of moves
@@ -42,7 +52,7 @@ class Part:
     shares: bool = False  # markets of the other kind
     alone: bool = False  # one world for every market, its latest months
     warm: int = 2 * MONTH
-    past: int = 8760
+    past: int = 2920
     future: int = 2920
 
 
@@ -50,9 +60,10 @@ PARTS = {
     "lessons": Part((0, 6), "2021-01-01", "2024-01-01"),
     "gate": Part((6, 8), "2024-01-01", "2025-06-01"),
     "exam": Part((8, 10), "2025-06-01", "2026-12-01"),
-    # None of these markets is a year old. The same short months of coins that were not seen either show what that alone changes.
+    # None of these markets is a year old, so there are two months to judge. The same months of coins that nobody has seen either
+    # show what that alone changes.
     "shares": Part((0, 10), "2026-06-01", "2026-12-01", True, True, MONTH, 2920, 1460),
-    "coins, short": Part((8, 10), "2026-06-01", "2026-12-01", False, True, MONTH, 2920, 1460),
+    "coins, same months": Part((8, 10), "2026-06-01", "2026-12-01", False, True, MONTH, 2920, 1460),
 }
 
 
@@ -69,6 +80,7 @@ class World:
     table: np.ndarray  # [laws, coins, hours]: what every law reads
     move: np.ndarray  # [coins, hours]: the move of the hour after it, in units of the usual one
     traded: np.ndarray  # [coins, hours]: whether the hour after it counts. Trading may pause, and a coin may be removed
+    house: bool = False  # the house model is known, and moves are measured in what it expects
     planted: tuple[tuple[str, float], ...] = ()  # laws that nobody found in the market: somebody put them there
     shuffled: bool = False  # the same hours in another order: no law can be true
 
@@ -102,6 +114,10 @@ class Library:
         self.crowd = laws.crowd(list(self.coins.values()))
         self._ready: dict[tuple[str, int], np.ndarray] = {}
 
+    @cached_property
+    def house(self) -> np.ndarray:
+        return np.load(HOUSE)
+
     def _markets(self, where: Part) -> dict[str, archive.Coin]:
         some = self.shares if where.shares else self.coins
         return {name: coin for name, coin in some.items() if where.groups[0] <= group(name) < where.groups[1]}
@@ -134,14 +150,12 @@ class Library:
             return self.world(part, (self.alone(part)[number],), hour(where.last) - where.future - where.past), rng
         while True:
             now = int(rng.integers(hour(where.first), hour(where.last) - where.future + 1))
-            there = self._there(now, where)
-            if len(there) >= 3:
-                coins = tuple(sorted(rng.choice(there, rng.integers(1, 4), replace=False).tolist()))
-                return self.world(part, coins, now - where.past), rng
+            if there := self._there(now, where):
+                return self.world(part, (str(rng.choice(there)),), now - where.past), rng
 
     def world(self, part: str, coins: tuple[str, ...], start: int, planted: dict[str, float] | None = None) -> World:
-        """`planted` laws act on the prices themselves, and everything that is read from prices follows. They must not read
-        prices: then what they say stays what it was."""
+        """Several coins share the strength of every law. `planted` laws act on the prices themselves, and everything that is
+        read from prices follows. They must not read prices: then what they say stays what it was."""
         where, tables, moves, traded = PARTS[part], [], [], []
         warm, whole = where.warm, where.past + where.future
         for name in coins:
@@ -162,13 +176,19 @@ class Library:
             tables.append(_fill(table[:, warm:-1], whole))
             busy = cut.turnover > 0
             traded.append(_fill(busy[warm + 1 :] & busy[warm:-1], whole))
-        return World(coins, start, where.past, np.stack(tables, axis=1), np.stack(moves), np.stack(traded), tuple((planted or {}).items()))
+        return World(coins, start, where.past, np.stack(tables, axis=1), np.stack(moves), np.stack(traded), planted=tuple((planted or {}).items()))
 
 
 def _fill(x: np.ndarray, hours: int) -> np.ndarray:
     """Zeros where a coin is gone. Nobody reads them."""
     missing = hours - x.shape[-1]
     return np.pad(x, [*[(0, 0)] * (x.ndim - 1), (0, missing)]) if missing else x
+
+
+def start_from(world: World, house: np.ndarray) -> World:
+    """What the house model says is known. A law only counts for what it explains on top."""
+    expects = np.exp(house.astype(np.float32) @ world.table.reshape(len(house), -1)).reshape(world.move.shape)
+    return replace(world, move=world.move / expects, house=True)
 
 
 def invent(world: World, planted: dict[str, float]) -> World:
@@ -188,7 +208,7 @@ def shuffle(world: World, rng: np.random.Generator) -> World:
     return replace(world, move=move, traded=np.tile(together, (len(world.coins), 1)), shuffled=True)
 
 
-def _pull(u: np.ndarray) -> np.ndarray:
+def pull(u: np.ndarray) -> np.ndarray:
     """How much more the size of a move asks for than was expected."""
     return -1 + (_TAILS + 1) * u * u / (_TAILS + u * u)
 
@@ -201,7 +221,7 @@ def fit(world: World, known: list[int]) -> np.ndarray:
     w[-1] = -0.4
     H = np.linalg.inv((X @ X.T).astype(float) * _INFO + 50 * np.eye(len(X)))
     for _ in range(6):
-        w += H @ (X @ _pull(y * np.exp(-(w.astype(np.float32) @ X))).astype(np.float32))
+        w += H @ (X @ pull(y * np.exp(-(w.astype(np.float32) @ X))).astype(np.float32))
     return w
 
 
@@ -211,10 +231,10 @@ def offers(world: World, known: list[int]) -> Offers:
     old, size, new, later = np.zeros(many), np.zeros(many), np.zeros(many), np.zeros(many)
     for c, on in enumerate(world.traded):
         width = w[:-1].astype(np.float32) @ world.table[known, c] + w[-1]
-        pull = _pull(world.move[c] * np.exp(-width)).astype(np.float32)
+        asks = pull(world.move[c] * np.exp(-width)).astype(np.float32)
         x = world.table[:, c] * on
-        old += x[:, :past] @ pull[:past]
-        new += x[:, past:] @ pull[past:]
+        old += x[:, :past] @ asks[:past]
+        new += x[:, past:] @ asks[past:]
         size += np.einsum("ij,ij->i", x[:, :past], x[:, :past])  # all hours: a clock repeats, and a sample of them would fool it
         later += np.einsum("ij,ij->i", x[:, past:], x[:, past:])
     strength = old / (size * _INFO + _DOUBT)
@@ -232,10 +252,10 @@ def explained(world: World, known: list[int]) -> float:
     for c, on in enumerate(later):
         y = world.move[c, world.past :][on]
         width = w[:-1] @ world.table[known, c, world.past :][:, on].astype(float) + w[-1]
-        total += (_density(y, width) - _density(y, none[-1])).sum()
+        total += (density(y, width) - density(y, none[-1])).sum()
     return float(total / later.sum() * 1000)
 
 
-def _density(y: np.ndarray, width: np.ndarray | float) -> np.ndarray:
+def density(y: np.ndarray, width: np.ndarray | float) -> np.ndarray:
     u = y * np.exp(-width)
     return -width - (_TAILS + 1) / 2 * np.log1p(u * u / _TAILS)
