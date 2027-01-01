@@ -37,6 +37,7 @@ OLDER = "qwen3-seed-12.json.gz"  # the first seed, before the warm start wrote o
 EVERY = "qwen3-seed-12-orders.json.gz", "qwen3-seed-11-orders.json.gz"  # both seeds, with every order graded
 TAUGHT = ("gap-seed-12.json.gz", "teacher-seed-12.json.gz"), ("gap-seed-11.json.gz", "teacher-seed-11.json.gz")  # and with a teacher
 STARTS = ("teacher-seed-12.json.gz", "restart-seed-12.json.gz"), ("teacher-seed-11.json.gz", "restart-seed-11.json.gz")  # and starting again when promoted
+TWICE = [(f"restart-seed-{seed}.json.gz", f"twice-seed-{seed}.json.gz") for seed in (12, 11, 13)]  # and learning every batch twice
 EXAMPLE = {"step": 48, "window": 2}  # its six answers disagree
 LOOP = (279, 281)  # around a promotion
 # img/loop.webp and img/og.jpg show the moment before these steps. Take them again when the steps change.
@@ -366,6 +367,50 @@ def starting_again(goes: Run, starts: Run) -> str:
     return table([f"Seed {goes.config['seed']}, 40 steps after a promotion", "Goes on", "Starts again"], rows)
 
 
+def of_a_copy(run: Run) -> list[float]:
+    """Which share of the reward of a perfect copy of its lesson the model earns, at every exam."""
+    return [exam["score"] / exam["teacher"] for exam in run.exams()]
+
+
+def learning_twice(pairs: list[list[Run]]) -> dict[str, str]:
+    """The same seeds and the same lesson, with one step of the optimizer per batch and with two."""
+    rows = []
+    for once, twice in pairs:
+        assert once.config | {"name": "", "says": "", "rl": {}} == twice.config | {"name": "", "says": "", "rl": {}}
+        assert once.config["rl"] | {"epochs": 2} == twice.config["rl"] and once.config["rl"]["epochs"] == 1  # nothing else is different
+        a, b = (after_promotions(run)[0] for run in (once, twice))
+        assert a["step"] == b["step"] == 80
+        seed = once.config["seed"]
+        rows.append([f"Seed {seed}, stays out of the traps", percent(a["out"]), percent(b["out"])])
+        rows.append([f"Seed {seed}, of a perfect copy", percent(a["copy"]), percent(b["copy"])])
+    mean = [sum(sum(of_a_copy(pair[k])) for pair in pairs) / sum(len(of_a_copy(pair[k])) for pair in pairs) for k in (0, 1)]
+    links = [f'<a href="replay/?run={twice.file}&amp;speed=64">seed {twice.config["seed"]}</a>' for _, twice in pairs]
+    return {
+        "twice": table(["40 steps after the first promotion", "One step", "Two steps"], rows),
+        "twice.before": percent(mean[0]),
+        "twice.now": percent(mean[1]),
+        "twice.runs": listed(links),
+    }
+
+
+def staying_out(runs: list[Run], block: int = 10) -> list[list[float]]:
+    """[step, how likely the model is to stay out of a trap when it reads the window for the first time in training, how likely
+    its lesson wants it to be], in blocks of steps from the first promotion on, over the traps that the recordings show."""
+    seen = []
+    for run in runs:
+        traps = {event["step"]: [task["trap"] for task in event["tasks"]] for event in run.of("tasks")}
+        for event in run.of("orders"):
+            pairs = zip(traps[event["step"]], event["windows"], strict=True)
+            seen += [(event["step"], w["policy"][-1], w["stays"][-1] / sum(w["stays"])) for trap, w in pairs if trap]
+    first = min(step for step, *_ in seen) - 1
+    assert first == 40 and all(run.of("promoted")[0]["step"] == first for run in runs)
+    rows = []
+    for end in range(first + block, runs[0].steps + 1, block):
+        some = [(model, lesson) for step, model, lesson in seen if end - block < step <= end]
+        rows.append([end, *(sum(column) / len(some) for column in zip(*some, strict=True))])
+    return rows
+
+
 def copied(run: Run) -> dict:
     """The last exam of a run with a teacher: what the model traded there, and what its teacher would have."""
     exam = run.exams()[-1]
@@ -535,6 +580,7 @@ def build(folder: Path) -> None:
     every = [runs[file] for file in EVERY]
     taught = [[runs[file] for file in pair] for pair in TAUGHT]
     starts = [[runs[file] for file in pair] for pair in STARTS]
+    twice = [[runs[file] for file in pair] for pair in TWICE]
 
     shutil.copytree(PAGE, folder / "replay")
     page = folder / "replay/index.html"
@@ -557,6 +603,7 @@ def build(folder: Path) -> None:
         "tried": {"before": tried(older), "now": tried(shown)},
         "sooner": [{"six": first_market(a), "every": first_market(b)} for a, b in ((shown, every[0]), (second, every[1]))],
         "copied": copied(taught[0][1]),
+        "stays": {"one": staying_out([once for once, _ in twice]), "two": staying_out([again for _, again in twice])},
         "window": {"path": window["path"], "ahead": window["ahead"]},
         "loop": LOOP[0],
     }
@@ -581,6 +628,7 @@ def build(folder: Path) -> None:
         "starts.first": starting_again(*starts[0]),
         "starts.second": starting_again(*starts[1]),
         "starts.runs": f'<a href="replay/?run={STARTS[0][1]}&amp;speed=64">seed 12</a> and <a href="replay/?run={STARTS[1][1]}&amp;speed=64">seed 11</a>',
+        **learning_twice(twice),
         **trapped(shown),
         **rivals(shown, fast),
         **before_and_now(older, shown),

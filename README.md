@@ -32,6 +32,7 @@ The page opens with a recorded run of the real model. *Guided tour* explains it 
 | `fills`   | the same, corrected by real orders    | synthetic, with hidden costs | 1 to 2 hours, about 5 GB of memory       |
 | `teacher` | the same, taught by averages          | synthetic, with hidden costs | half an hour, about 5 GB of memory       |
 | `restart` | the same, restarted when promoted     | synthetic, with hidden costs | half an hour, about 5 GB of memory       |
+| `twice`   | the same, every batch learned twice   | synthetic, with hidden costs | 40 minutes, about 5 GB of memory         |
 | `real`    | five softmax heads                    | Binance, five coins, hourly  | 20 seconds, the first time a minute more |
 | `gpu`     | Qwen3.5 4B on a training service      | Binance, five coins, hourly  | billed by the service                    |
 
@@ -155,12 +156,28 @@ are close on the same windows. The one with a teacher is ahead in the hardest ma
 0.004 ± 0.002, and behind by 0.011 in the first one.
 
 Its weak spot is the market right after the first promotion. The teacher knows the new traps after ten seconds, and the
-model needs about 80 steps for them. Two ways out were tested. A small layer on top of the model, solved against the
-teacher instead of trained, closed most of the gap at once. But the gain was lost when the model trained on, and in one
-of eight tries the layer broke the replies. It is not built. Going on from the champion with a new optimizer learned
-the new traps in four short checks, so it was built as the run `restart`. In two full runs it brought nothing: at step
-80 they stay out of 28 and 29% of the new traps, where the runs before stay out of 34 and 22%.
+model needs about 80 steps for them. Two ways out failed. A small layer on top of the model, solved against the teacher
+instead of trained, closed most of the gap at once, but the gain was lost when the model trained on. Going on from the
+champion with a new optimizer looked good in four short checks and brought nothing in two full runs, the runs `restart`.
 [How it works, where reward is lost and what was tried](docs/design.md#a-teacher-that-averages-first).
+
+**A second step on every batch.** What was missing was simpler. The model moved its weights once for every batch of
+windows. In the run `twice` it reads the batch again and moves them a second time, and then it learns the new traps in
+40 steps. Three seeds ran both ways:
+
+| 40 steps after the first promotion  | One step | Two steps |
+| ----------------------------------- | -------- | --------- |
+| seed 12, stays out of the new traps | 28%      | **94%**   |
+| seed 11, stays out of the new traps | 29%      | **92%**   |
+| seed 13, stays out of the new traps | 64%      | **95%**   |
+| all exams, earns of a perfect copy  | 83%      | **99%**   |
+
+A perfect copy is a model that does exactly what its teacher would do. The second step takes 45% more time. A model
+almost three times as large, Qwen3 1.7B, earns 93% with one step and 99% with two, so the small one is enough here.
+
+The gain is time, not a better end. On the same windows the champions of step 80 earn +0.061 with two steps and +0.040
+with one. After 160 steps both ways are even, because by then the model with one step has learned the traps as well.
+[Why one step was too few and what else was tried](docs/design.md#a-teacher-that-averages-first).
 
 The page has the older runs as well. Before the change, seed 11 was promoted at step 60 with +0.189, fell to −0.076 in
 the new market and was back at +0.100 after 240 steps. The fast policy goes through the same loop in ten seconds. It is
@@ -199,17 +216,19 @@ the path. Another service or a cluster of your own needs one more class with the
 
 ## Limits and next steps
 
-- The training ran with two seeds. Both learned to see the traps, on different paths. Two runs are no statistics.
+- Most runs exist with two seeds, the last comparison with three. All learned to see the traps, on different paths. That
+  is no statistics.
 - What the model does in a trend depends on the seed. With seed 12 its exams use breakouts, which earn a little less
   there than momentum. With seed 11 it found momentum.
 - With every order graded the model learns only orders from a list. When a backtest pays it can only learn from answers
   that it writes itself.
 - What a replay misses is learned from how much an order trades. A gap with another cause stays, for example fills that
   fail just when the price runs away.
-- The teacher replays 48,000 windows for every market. The arena has as many as it takes, real prices do not. And it is a
-  table of all that a prompt can say, which only works because these prompts say so little.
-- Right after the first promotion the model needs about 80 steps for traps that its teacher knows at once. Starting
-  again from the champion did not shorten that.
+- The teacher replays 48,000 windows for every market. The arena has as many as it takes, real prices do not. And it is
+  a table of all that a prompt can say, which only works because these prompts say so little.
+- The model now copies its teacher as well as the exams can tell, so the lesson is the limit. A perfect copy earns about
+  three quarters of the best possible in the first market and half of it in the last. The rest takes a prompt that says
+  more.
 - An answer has two or three turns. A long trading day with many orders is the obvious next task.
 - One order per window, without an order book or a portfolio.
 - Sampling and training take turns. On many GPUs they should overlap. The loss is ready for that, because it corrects

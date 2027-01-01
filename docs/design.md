@@ -494,23 +494,24 @@ hardly changes its mind about the new traps. The charge is 0.1 of what the best 
 and 0.75, because an average holds hardly any luck that the model could fall for. And the learning rate no longer falls
 towards the end.
 
-The same stand-in learns in four ways, for 40 steps in every market of the two runs above, always at the same rate. It
+The same stand-in learns in five ways, for 40 steps in every market of the two runs above, always at the same rate. It
 reads the words of the prompt, alone and in pairs, and the rate is chosen so that it is as slow as the language model.
 The numbers are shares of what the best orders for all combinations of words earn in the exam at the end of each market.
 Means over four seeds *(measure: lessons)*:
 
-| 40 steps in every market          | Seed 12, markets 0 to 2 | on average | Seed 11, markets 0 to 4 | on average |
-| --------------------------------- | ----------------------- | ---------- | ----------------------- | ---------- |
-| the results of every window       | 60%, 68%, 65%           | 64% ± 1.2% | 60%, 70%, 70%, 72%, 65% | 67% ± 0.5% |
-| a teacher, charges as before      | 67%, 71%, 67%           | 68% ± 0.7% | 67%, 73%, 70%, 72%, 61% | 68% ± 0.4% |
-| a teacher, copied                 | 88%, 68%, 88%           | 81% ± 0.8% | 88%, 70%, 87%, 90%, 81% | 83% ± 0.9% |
-| a teacher, copied, starting again | 88%, 73%, 88%           | 83% ± 1.0% | 88%, 76%, 87%, 91%, 78% | 84% ± 0.9% |
+| 40 steps in every market            | Seed 12, markets 0 to 2 | on average | Seed 11, markets 0 to 4 | on average |
+| ----------------------------------- | ----------------------- | ---------- | ----------------------- | ---------- |
+| the results of every window         | 60%, 68%, 65%           | 64% ± 1.2% | 60%, 70%, 70%, 72%, 65% | 67% ± 0.5% |
+| a teacher, charges as before        | 67%, 71%, 67%           | 68% ± 0.7% | 67%, 73%, 70%, 72%, 61% | 68% ± 0.4% |
+| a teacher, copied                   | 88%, 68%, 88%           | 81% ± 0.8% | 88%, 70%, 87%, 90%, 81% | 83% ± 0.9% |
+| a teacher, copied, starting again   | 88%, 73%, 88%           | 83% ± 1.0% | 88%, 76%, 87%, 91%, 78% | 84% ± 0.9% |
+| the same, every batch learned twice | 93%, 87%, 93%           | 91% ± 1.3% | 93%, 88%, 94%, 94%, 77% | 89% ± 1.0% |
 
 The averages alone bring four points and one. Copying them brings 13 and 15 more. In its last market the stand-in that
 copies trades 58 and 53% of the real setups. With the results of every window it trades 33 and 31%. It pays for that
 with traps: it stays out of 93 and 92% of them instead of 97 and 99%. One market gains nothing. It is the second one,
-right after the first promotion, with 68 and 70%. The language model has the same weak spot, see below. The last row
-belongs to a way out that is described there.
+right after the first promotion, with 68 and 70%. The language model has the same weak spot, see below. The last two
+rows belong to two ways out that are described there.
 
 **The language model, with the same two seeds.** Settings, warm starts and first markets are those of the runs that
 learn the gap. Only the lesson is new:
@@ -594,11 +595,11 @@ of the 0.033 that are missing to a perfect copy. The gate promotes both models a
 it compares them with has not seen these traps at all. The stand-in has the same weak spot in its second market. How
 deep it is changes from run to run: the first run with seed 12 stayed out of 49% of these traps at step 80.
 
-More practice does not help. In the stand-in, practising the combinations of words where the teacher's answer has
-changed brings two points, and three times the learning rate brings nine to thirteen. So the lesson does not come too
-rarely, the steps are too short: the optimizer moves about as far in every step, however wrong the model is, and a model
-that was just promoted is sure of itself. The language model cannot take longer steps. It breaks its format at twice the
-rate.
+Choosing what to practise hardly helps. In the stand-in, practising the combinations of words where the teacher's answer
+has changed brings two points, and three times the learning rate brings nine to thirteen. So the lesson does not come
+too rarely, the steps are too short: the optimizer moves about as far in every step, however wrong the model is, and a
+model that was just promoted is sure of itself. The language model cannot take longer steps. It breaks its format at
+twice the rate. But it can take more of them, and that closes the gap in the end. Two other ways were tried before.
 
 **A way out, tested and not built.** In a first test the champion of step 40 read 3,072 windows of its new market
 without learning from them, which takes 75 seconds. A small layer on top of its last state was then solved against the
@@ -628,7 +629,7 @@ the model must train without it, and it needs an exam of its own before it is us
 optimizer. A run goes on from the weights that it was training and keeps its optimizer as it is. Repeated, the check
 earned +0.059 and +0.063 and left 89 and 86% of the traps alone. With an optimizer that had first seen 20 steps of the
 market before, without moving a weight, it earned +0.035 with seed 11 and +0.068 with seed 12 and left 17 and 94%
-alone. In the stand-in, starting again brings five and six points in the second market, see the last row of the table
+alone. In the stand-in, starting again brings five and six points in the second market, see the fourth row of the table
 above. In its other markets it changes little, between three points less and one more. And starting an optimizer again
 when the problem changes is known to help [an agent that learns Atari games](https://arxiv.org/abs/2306.17833).
 
@@ -681,10 +682,101 @@ have 14 to 31, and the policy was 4.2 and 4.0 nats away from an undecided one, a
 step later it was back. The loss for leaving the reply format went over 0.2 in ten and eleven steps after the first
 four, against eight and six in the runs that go on. Every order of every exam was finished.
 
-So the gap stays, and it belongs to the first market that has traps. Forty steps later, in the next market, all five
-runs stay out of 95 to 98% of its traps. From then on a champion takes them along: those of step 120 and 160 stay out
-of 83 to 96% of the traps of their next market before they have trained in it. The checks are not in this repository.
-The two runs are, as recordings.
+So starting again does not close the gap. It belongs to the first market that has traps. Forty steps later, in the next
+market, all five runs stay out of 95 to 98% of its traps. From then on a champion takes them along: those of step 120
+and 160 stay out of 83 to 96% of the traps of their next market before they have trained in it. The checks are not in
+this repository. The two runs are, as recordings.
+
+**Two steps on every batch close the gap** *(settings `twice`)*. Until here the optimizer moved the weights once for
+every batch of windows. That is careful where a batch holds a few lucky and unlucky tries. Here it holds averages with
+hardly any luck in them, and it can be used again. With `epochs = 2` the model reads the same 18 windows a second time,
+with the weights that the first step has just moved, and the optimizer takes another step. Nothing else differs from the
+runs that start again. Three seeds ran both ways:
+
+| 40 steps in every market            | Seed 12, one step | two steps | Seed 11, one step | two steps | Seed 13, one step | two steps |
+| ----------------------------------- | ----------------- | --------- | ----------------- | --------- | ----------------- | --------- |
+| Step 40, of a perfect copy          | 85%               | 95%       | 90%               | 102%      | 98%               | 97%       |
+| Step 80, of a perfect copy          | 78%               | 104%      | 50%               | 97%       | 67%               | 102%      |
+| Step 120, of a perfect copy         | 85%               | 104%      | 89%               | 114%      | 99%               | 99%       |
+| Step 160, of a perfect copy         | 80%               | 95%       | 91%               | 96%       | 80%               | 88%       |
+| Step 80, stays out of the new traps | 28%               | 94%       | 29%               | 92%       | 64%               | 95%       |
+
+The first promotion leaves no gap any more. At step 80 the model stays out of 92 to 95% of the new traps, where it was
+28 to 64%, and it earns as much as a perfect copy of its teacher. Over all twelve exams that is 99% of a perfect copy
+instead of 83%, and 88% in the worst one instead of 50%. No exam knows such a share better than to 8 points, and those
+of the harder markets only to 22, so the shares above 100% are luck.
+
+The training shows how it gets there. This is how likely the model is to stay out of a trap when it reads the window
+for the first time, in steps 41 to 50, 51 to 60, 61 to 70 and 71 to 80, over all three seeds: 26, 30, 35 and 39% with
+one step per batch, and 36, 48, 79 and 72% with two. The lesson asks for 77 to 86%. With one step per batch the model
+gets that far only in the next market, with 74% in steps 101 to 110.
+
+It also helps before there are any traps. In the first exam, on the same windows, two steps earn 0.013 ± 0.003 and
+0.015 ± 0.003 more with seeds 12 and 11. With seed 13 one step was enough, and two earn 0.002 ± 0.003 less. The stand-in
+agrees: in the last row of the table above, its weak second market goes from 73 and 76% to 87 and 88%.
+
+**On the same windows.** Each champion makes its own market, so the champions of both ways also traded the same
+windows, with the real costs. This is what two steps earn more than one:
+
+| Champions of                                     | Seed 12        | Seed 11        | Seed 13        |
+| ------------------------------------------------ | -------------- | -------------- | -------------- |
+| step 80, in the second market with one step      | +0.018 ± 0.005 | +0.025 ± 0.007 | +0.018 ± 0.004 |
+| step 80, in the second market with two steps     | +0.021 ± 0.005 | +0.029 ± 0.007 | +0.019 ± 0.004 |
+| the last ones, in the last market with one step  | +0.001 ± 0.001 | 0.000 ± 0.002  | +0.003 ± 0.002 |
+| the last ones, in the last market with two steps | +0.002 ± 0.001 | −0.004 ± 0.002 | +0.004 ± 0.002 |
+| the last ones, in the first market               | −0.002 ± 0.002 | +0.009 ± 0.004 | +0.002 ± 0.002 |
+
+At step 80 two steps are ahead in all six comparisons. In the markets with one step they earn +0.061 on average instead
+of +0.040. At the end both ways are even. The later markets only bring more of the same traps, and by then the model
+with one step knows them as well. So the second step does not make a better trader in the end. It makes one that is up
+to date 40 steps after something new has appeared in the market.
+
+**What it costs.** The model reads every batch twice, so the training takes 25 minutes instead of 13, and the rest of a
+run stays as it is. The two runs with seed 13 were made in the same night: 27 minutes and 39, which is 45% more. The
+others were made on different days, when the laptop was more or less busy.
+
+**It is the number of steps that was missing.** In short runs of 40 steps from the champions of step 40, in the first
+market with traps, other ways to use the same windows were tried as well:
+
+| 40 steps from a champion of step 40                       | Tries | Out of the new traps | Of a perfect copy |
+| --------------------------------------------------------- | ----- | -------------------- | ----------------- |
+| one step on the batch                                     | 8     | 43% ± 9%             | 77%               |
+| two steps, each on one half of the batch                  | 8     | 67% ± 9%             | 83%               |
+| one step on a batch of twice the size                     | 4     | 72% ± 11%            | 85%               |
+| two steps on the batch                                    | 8     | 87% ± 5%             | 98%               |
+| one step on the batch and one on windows of earlier steps | 8     | 92% ± 1%             | 99%               |
+
+The last row was the first idea: read again what the model was furthest from, as in [prioritized
+replay](https://arxiv.org/abs/1511.05952). The row above it was only its control, and it does as well. In whole runs
+with seeds 12 and 11 the two earn the same again, 102 and 101% of a perfect copy. So the simpler one was built, and for
+that not a line of the training had to change. A batch of twice the size costs as much as the second step. It seems to
+bring less, but four tries cannot tell that for sure.
+
+**Why one step was too few.** A trap is a setup on fading volume. In the first exam with traps of the two runs
+`teacher`, 32 and 33 of the 35 and 36 traps say "very low volume", and in 99 to 100% of all such windows the lesson is
+to stay out. So one rule would do. But before the first promotion volume has no meaning, and the model has learned to
+leave it aside. In the state from which the champions of step 40 choose a strategy, trend and volatility make about 30%
+each of all that differs between windows, and volume makes 0.1%. The word is not lost: a straight line through that
+state still names it in every window. It is only written 300 times smaller than the trend. What is written that small
+also gets small corrections, so the rule needs many steps to grow. This last sentence is a reading of the numbers and
+not a measurement.
+
+A small layer fits this reading. It hears each of the four words equally loud, in the middle of the model where no step
+of the training changes anything, and adds to the choice of the strategy. It has 684 numbers. With one step per batch it
+stayed out of 92% ± 1% of the new traps in eight short tries, and in whole runs with three seeds it earned 95% of a
+perfect copy for 9% more time. Both together earned 98%, no more than the second step alone. The layer has to know the
+words of this prompt and the second step does not, so only the second step is built.
+
+**A larger model is no way around it.** Qwen3 1.7B, almost three times as large, ran with the settings of `restart`.
+Over two seeds it earned 93% of a perfect copy and stayed out of 58 and 92% of the new traps. With two steps per batch
+it earned 99% with one seed, which is what the small model earns, in 80 minutes instead of 40. MiniCPM5 is newer. With
+one step per batch it earned 81% with 1B and 77% with 2B, over two seeds each. The 1B stayed out of 85 and 94% of the
+new traps, but it was slow in the first market. All of them ran with the settings that were chosen for the small one.
+These runs, the short ones and those with the layer are not in this repository. The six of the table are, as recordings.
+
+**What is left is the lesson.** The model now copies its teacher as well as these exams can tell. But a perfect copy
+earns 72 to 75% of the best possible in the first market and 46 to 60% in the last one. More training cannot bring the
+rest. That takes a prompt that says more.
 
 What this does not show:
 
@@ -695,13 +787,15 @@ What this does not show:
   whole run the lesson before saw 2,880 windows with 64 futures each. In the arena they cost nothing. Real prices do not
   have that many independent windows.
 - That the settings are untouched by these markets. They were chosen with the stand-in, in the markets of the two
-  earlier runs with the same seeds, on other windows. The learning rate of the language model was tested on seed 13.
+  earlier runs with the same seeds, on other windows. The learning rate of the language model was tested on seed 13,
+  with one step per batch. So that seed is no fresh one.
 - That the training is steady. With this lesson the loss for leaving the reply format went over 0.2 in eight and six
   steps after the first four, against one and four in the runs before. Those had a charge for drifting and a learning
   rate that falls. The exams do not show it: every order in them was finished.
-- How much of it is luck. Two seeds are no statistics. A first run with seed 12 used the same lesson and was promoted
-  three times. Until step 40 both runs went alike, with +0.118 and +0.117. At step 80 the first one earned +0.062 where
-  the run above earned +0.046. Its fourth exam, +0.016, was refused with a gain of +0.002 and a lower bound of −0.001.
+- How much of it is luck. Two seeds are no statistics, and three are few. A first run with seed 12 used the same lesson
+  and was promoted three times. Until step 40 both runs went alike, with +0.118 and +0.117. At step 80 the first one
+  earned +0.062 where the run above earned +0.046. Its fourth exam, +0.016, was refused with a gain of +0.002 and a
+  lower bound of −0.001.
 
 ## 5. The gate
 

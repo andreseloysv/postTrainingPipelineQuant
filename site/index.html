@@ -265,7 +265,8 @@
           <p class="quiet">
             It learns the first market faster, and it trades the range setups that the lesson before left alone. After 160 steps the
             champions are close on the same windows. Right after a promotion the model lags behind its teacher: it needs about 80 steps
-            for traps that the teacher knows at once. <a href="notes/#a-teacher-that-averages-first">How it works, and what it does not show</a>.
+            for traps that the teacher knows at once. The next two parts try to close that gap.
+            <a href="notes/#a-teacher-that-averages-first">How it works, and what it does not show</a>.
             The replay has {{taught.runs}}.
           </p>
         </div>
@@ -290,6 +291,29 @@
             <a href="notes/#starting-again-at-a-promotion-built-and-no-better">What the checks had shown, and what they missed</a>. The replay has
             {{starts.runs}}.
           </p>
+        </div>
+      </section>
+
+      <section class="second" id="second-step" aria-labelledby="second-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="second-title">A second step closed it</h2>
+            <p class="lead">
+              The model used to move its weights once for every batch of windows. Now it reads the batch again and moves them a
+              second time. Three seeds ran both ways, with nothing else changed.
+            </p>
+          </header>
+          <article class="run">
+            <h3>How likely the model is to stay out of a trap while it trains</h3>
+            <div class="chart-slot" data-chart="stays"></div>
+            {{twice}}
+            <p class="quiet">
+              Over all twelve exams the model earns {{twice.now}} of what a perfect copy of its teacher earns, instead of {{twice.before}}.
+              That costs 45% more time. The gain is being up to date sooner: after 160 steps both ways are even on the same windows.
+              <a href="notes/#two-steps-on-every-batch-close-the-gap">Why one step was too few, and what else was tried</a>.
+              The replay has {{twice.runs}}.
+            </p>
+          </article>
         </div>
       </section>
 
@@ -478,7 +502,7 @@ uv run reflexive run gpu</code></pre>
           <dl class="facts wide">
             <div><dt>A profit</dt><dd>The arena is synthetic, and how fast it adapts is a setting. Skill there shows that the pipeline works.</dd></div>
             <div><dt>A full repertoire</dt><dd>With seed 12 the exams trade trends with breakouts, which earn a little less there than momentum. With seed 11 the model found momentum.</dd></div>
-            <div><dt>Many seeds</dt><dd>The training ran with two. Both learned to see the traps, on different paths. Two runs are no statistics.</dd></div>
+            <div><dt>Many seeds</dt><dd>Most runs exist with two, the last comparison with three. All learned to see the traps, on different paths. That is no statistics.</dd></div>
             <div><dt>A trading day</dt><dd>Each task is one order for the next 24 hours, without an order book or a portfolio.</dd></div>
             <div><dt>A large run</dt><dd>Sampling and training take turns, and a run that was stopped cannot be resumed.</dd></div>
           </dl>

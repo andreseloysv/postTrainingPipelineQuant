@@ -100,6 +100,31 @@ const charts = {
     return { node: h("div", { class: "maps" }, maps.map((one) => h("div", null, h("h3", null, one.title), facing(one)))) };
   },
 
+  stays(slot) {
+    const { one, two } = data.stays;
+    // The lines end side by side, so names at their ends could not tell them apart.
+    slot.append(legend(["two steps", "line", LEARNING], ["one step", "line", FROZEN], ["what the teacher asks", "dashes"]));
+    const chart = new LineChart({
+      height: wide.matches ? 380 : 280,
+      label: "How likely the model is to stay out of a trap when it first reads the window in training, with one and with two optimizer steps per batch",
+      says: (step) => `Steps ${step - 9} to ${step}`,
+      format: percent,
+      stepped: false,
+    });
+    const line = (rows) => rows.map(([step, model]) => [step, model]);
+    chart.update({
+      series: [
+        { name: "two steps", color: LEARNING, points: line(two) },
+        { name: "one step", color: FROZEN, points: line(one) },
+      ],
+      references: [{ name: "what the teacher asks", points: one.map(([step, , lesson], k) => [step, (lesson + two[k][2]) / 2]) }],
+      flags: [40, 80, 120].map((x, k) => ({ x, name: `promoted, market ${k + 1}` })),
+      range: [40, one.at(-1)[0]],
+      cover: [0, 1],
+    });
+    return chart;
+  },
+
   window(slot) {
     const { path, ahead } = data.window;
     slot.append(legend(["past", "line", LEARNING], ["future", "line", "var(--ink)"])); // the past ends in the middle

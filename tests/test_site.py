@@ -78,6 +78,32 @@ def test_the_page_compares_going_on_with_starting_again(script, built):
             assert set(shares) <= cells and [f"Step {step}, {name}", *shares] in rows
 
 
+def test_the_page_compares_one_step_per_batch_with_two(script, built):
+    page, runs = (built / "index.html").read_text(), script.Run.all()
+    cells = set(re.findall(r'<td class="number">([^<]+)</td>', page))
+    lines = (ROOT / "docs/design.md").read_text().splitlines()
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines if line.startswith("|")]
+    pairs = [[runs[file] for file in pair] for pair in script.TWICE]
+    both = [run for pair in pairs for run in pair]
+    for k, step in enumerate((40, 80, 120, 160)):
+        assert {run.exams()[k]["step"] for run in both} == {step}
+        shares = [script.percent(script.of_a_copy(run)[k]) for run in both]
+        assert [f"Step {step}, of a perfect copy", *shares] in rows
+        assert k != 1 or set(shares) <= cells
+    out = [script.percent(script.after_promotions(run)[0]["out"]) for run in both]
+    assert set(out) <= cells and ["Step 80, stays out of the new traps", *out] in rows
+    minutes = [f"{run.minutes}" for run in pairs[2]]  # the only pair that ran in the same night
+    assert minutes == ["27", "39"] and "45%" in page
+
+
+def test_the_page_draws_how_fast_the_traps_are_learned(script, built):
+    stays = json.loads(re.search(r'id="data">(.*?)</script>', (built / "index.html").read_text())[1])["stays"]
+    notes = " ".join((ROOT / "docs/design.md").read_text().split())
+    for way in ("one", "two"):
+        assert [step for step, *_ in stays[way]] == list(range(50, 161, 10))
+        assert script.listed([script.percent(model).rstrip("%") for _, model, _ in stays[way][:4]]) + "%" in notes
+
+
 def test_the_maps_of_the_page_show_the_last_exam_of_a_teacher(script, built):
     data = re.search(r'id="data">(.*?)</script>', (built / "index.html").read_text())[1]
     (exam,), (market,) = (json.loads(data)["copied"][part] for part in ("evals", "markets"))
