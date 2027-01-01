@@ -68,7 +68,7 @@ class World:
     past: int  # hours to learn from; the rest is there to judge
     table: np.ndarray  # [laws, coins, hours]: what every law reads
     move: np.ndarray  # [coins, hours]: the move of the hour after it, in units of the usual one
-    alive: tuple[int, ...]  # hours until a coin is removed from the exchange, or all of them
+    traded: np.ndarray  # [coins, hours]: whether the hour after it counts. Trading may pause, and a coin may be removed
     planted: tuple[tuple[str, float], ...] = ()  # laws that nobody found in the market: somebody put them there
     shuffled: bool = False  # the same hours in another order: no law can be true
 
@@ -111,13 +111,14 @@ class Library:
         if (name, where.past) not in self._ready:
             over = lambda x: laws.mean(x.astype(float), where.past)  # noqa: E731
             quiet = np.diff(coin.close, prepend=coin.close[:1]) == 0
-            good = (over(coin.turnover) * 24 > 1e6) & (over(quiet) < 0.05)
+            good = (over(coin.turnover) * 24 > 1e6) & (over(quiet) < 0.05) & (coin.turnover > 0)
             good[: where.warm + where.past] = False
             self._ready[name, where.past] = good
         return self._ready[name, where.past]
 
     def _there(self, now: int, where: Part) -> list[str]:
-        """Who can be had at this hour. Only the past decides, also about those who will leave soon."""
+        """Who can be had at this hour. The past decides, also about those who will leave. But with less than a month to go there
+        is nothing to judge."""
         ages = {name: (coin, now - coin.first_hour) for name, coin in self._markets(where).items()}
         return [n for n, (coin, at) in ages.items() if 0 < at < len(coin.close) - MONTH and self._usable(n, coin, where)[at]]
 
@@ -141,7 +142,7 @@ class Library:
     def world(self, part: str, coins: tuple[str, ...], start: int, planted: dict[str, float] | None = None) -> World:
         """`planted` laws act on the prices themselves, and everything that is read from prices follows. They must not read
         prices: then what they say stays what it was."""
-        where, tables, moves, alive = PARTS[part], [], [], []
+        where, tables, moves, traded = PARTS[part], [], [], []
         warm, whole = where.warm, where.past + where.future
         for name in coins:
             coin = (self.shares if where.shares else self.coins)[name]
@@ -159,8 +160,9 @@ class Library:
                         raise ValueError(f"{law} reads prices and cannot be planted into them")
             moves.append(_fill(one.raw[warm + 1 :] / one.risk[warm:-1], whole))
             tables.append(_fill(table[:, warm:-1], whole))
-            alive.append(b - a - warm - 1)
-        return World(coins, start, where.past, np.stack(tables, axis=1), np.stack(moves), tuple(alive), tuple((planted or {}).items()))
+            busy = cut.turnover > 0
+            traded.append(_fill(busy[warm + 1 :] & busy[warm:-1], whole))
+        return World(coins, start, where.past, np.stack(tables, axis=1), np.stack(moves), np.stack(traded), tuple((planted or {}).items()))
 
 
 def _fill(x: np.ndarray, hours: int) -> np.ndarray:
@@ -177,13 +179,13 @@ def invent(world: World, planted: dict[str, float]) -> World:
 
 def shuffle(world: World, rng: np.random.Generator) -> World:
     """Cuts the moves into pieces of a week or so and puts them together in another order."""
-    n = min(world.alive)
-    ends = np.cumsum(rng.integers(150, 250, n // 150 + 1))
-    pieces = np.split(np.arange(n), ends[ends < n])
-    order = np.concatenate([pieces[i] for i in rng.permutation(len(pieces))])
+    together = world.traded.all(axis=0)
+    hours = np.flatnonzero(together)
+    ends = np.cumsum(rng.integers(150, 250, len(hours) // 150 + 1))
+    pieces = np.split(hours, ends[ends < len(hours)])
     move = np.zeros_like(world.move)
-    move[:, :n] = world.move[:, order]
-    return replace(world, move=move, alive=(n,) * len(world.coins), shuffled=True)
+    move[:, hours] = world.move[:, np.concatenate([pieces[i] for i in rng.permutation(len(pieces))])]
+    return replace(world, move=move, traded=np.tile(together, (len(world.coins), 1)), shuffled=True)
 
 
 def _pull(u: np.ndarray) -> np.ndarray:
@@ -193,9 +195,9 @@ def _pull(u: np.ndarray) -> np.ndarray:
 
 def fit(world: World, known: list[int]) -> np.ndarray:
     """The strengths of the known laws and the usual size of moves, all fitted together on the past."""
-    past = world.past
-    X = np.concatenate([np.vstack([world.table[known, c, :past], np.ones(past, np.float32)]) for c in range(len(world.coins))], axis=1)
-    y, w = world.move[:, :past].ravel(), np.zeros(len(known) + 1)
+    past, on = world.past, world.traded[:, : world.past]
+    X = np.concatenate([np.vstack([world.table[known, c, :past], np.ones(past, np.float32)])[:, on[c]] for c in range(len(on))], axis=1)
+    y, w = world.move[:, :past][on], np.zeros(len(known) + 1)
     w[-1] = -0.4
     H = np.linalg.inv((X @ X.T).astype(float) * _INFO + 50 * np.eye(len(X)))
     for _ in range(6):
@@ -206,35 +208,32 @@ def fit(world: World, known: list[int]) -> np.ndarray:
 def offers(world: World, known: list[int]) -> Offers:
     """In a shuffled world every law is false, so it earns nothing but by luck. There it gets what it earns on average."""
     w, many, past = fit(world, known), len(NAMES), world.past
-    old, size, new, later, hours = np.zeros(many), np.zeros(many), np.zeros(many), np.zeros(many), 0
-    for c, end in enumerate(world.alive):
+    old, size, new, later = np.zeros(many), np.zeros(many), np.zeros(many), np.zeros(many)
+    for c, on in enumerate(world.traded):
         width = w[:-1].astype(np.float32) @ world.table[known, c] + w[-1]
         pull = _pull(world.move[c] * np.exp(-width)).astype(np.float32)
-        pull[end:] = 0
-        x = world.table[:, c]
+        x = world.table[:, c] * on
         old += x[:, :past] @ pull[:past]
         new += x[:, past:] @ pull[past:]
         size += np.einsum("ij,ij->i", x[:, :past], x[:, :past])  # all hours: a clock repeats, and a sample of them would fool it
-        later += np.einsum("ij,ij->i", x[:, past:end], x[:, past:end])
-        hours += end - past
+        later += np.einsum("ij,ij->i", x[:, past:], x[:, past:])
     strength = old / (size * _INFO + _DOUBT)
     if world.shuffled:
         new = np.zeros(many)
-    pays = (strength * new - strength**2 * later * _INFO / 2) / hours * 1000 - PRICE
-    seems = strength * old / 2 / (past * len(world.coins)) * 1000 - PRICE
+    pays = (strength * new - strength**2 * later * _INFO / 2) / world.traded[:, past:].sum() * 1000 - PRICE
+    seems = strength * old / 2 / world.traded[:, :past].sum() * 1000 - PRICE
     pays[known] = seems[known] = -PRICE  # a law that is known adds nothing and still has its price
     return Offers(pays, seems, old / np.sqrt(np.maximum(size, 1) * _INFO))
 
 
 def explained(world: World, known: list[int]) -> float:
     """What a list of laws explains in the months after, against a description without laws. Exact, without prices."""
-    w, none, total, hours = fit(world, known), fit(world, []), 0.0, 0
-    for c, end in enumerate(world.alive):
-        y = world.move[c, world.past : end]
-        width = w[:-1] @ world.table[known, c, world.past : end].astype(float) + w[-1]
+    w, none, total, later = fit(world, known), fit(world, []), 0.0, world.traded[:, world.past :]
+    for c, on in enumerate(later):
+        y = world.move[c, world.past :][on]
+        width = w[:-1] @ world.table[known, c, world.past :][:, on].astype(float) + w[-1]
         total += (_density(y, width) - _density(y, none[-1])).sum()
-        hours += end - world.past
-    return float(total / hours * 1000)
+    return float(total / later.sum() * 1000)
 
 
 def _density(y: np.ndarray, width: np.ndarray | float) -> np.ndarray:

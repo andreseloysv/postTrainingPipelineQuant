@@ -103,6 +103,8 @@ def read_bars(body: bytes) -> np.ndarray:
 
 
 def on_a_grid(name: str, bars: np.ndarray) -> Coin:
+    """The exchange goes on writing bars for most of the markets that it has removed, all at the last price. They are cut off."""
+    bars = bars[bars[:, 0] <= bars[bars[:, 4] > 0, 0].max()]
     first = int(bars[:, 0].min())
     at = bars[:, 0].astype(int) - first
     grid = np.full((len(COLUMNS), at.max() + 1), np.nan)

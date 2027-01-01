@@ -111,13 +111,28 @@ def test_the_quick_pay_is_close_to_the_exact_sum(world):
 
 def test_nothing_pays_when_the_hours_are_shuffled(world):
     mixed = shuffle(world, np.random.default_rng(0))
-    assert sorted(mixed.move[0, : mixed.alive[0]]) == sorted(world.move[0, : mixed.alive[0]])
+    np.testing.assert_array_equal(np.sort(mixed.move[0]), np.sort(world.move[0]))
     assert offers(mixed, []).pays.max() <= -PRICE
 
 
 @pytest.fixture(scope="module")
 def lessons(library):
     return [step for number in range(12) for step in research.lesson_steps(library, number, 1)]
+
+
+def test_hours_that_nobody_traded_tell_nothing(library, world):
+    """A coin that was removed, or a pause, must not look like a calm market."""
+    name = world.coins[0]
+    one, first = library.coins[name], world.start + world.past + 500 - library.coins[name].first_hour
+    still = lambda x, y: np.concatenate([x[:first], y(x[first : first + 900]), x[first + 900 :]])  # noqa: E731
+    paused = replace(one, **{c: still(getattr(one, c), lambda x, c=c: np.full_like(x, one.close[first - 1] if c in ("close", "high", "low") else 0)) for c in archive.COLUMNS})
+    w = Library(library.coins | {name: paused}, library.shares).world("lessons", (name,), world.start)
+    assert (~w.traded).sum() == 901  # the move into the first hour after it is one over the whole pause
+    wild = replace(w, move=np.where(w.traded, w.move, 50))
+    for some in ([], [3, 80]):
+        for a, b in ((offers(w, some).pays, offers(wild, some).pays), (offers(w, some).seems, offers(wild, some).seems)):
+            np.testing.assert_allclose(a, b)
+        assert explained(w, some) == pytest.approx(explained(wild, some))
 
 
 def test_lessons_never_speak_of_the_columns_that_come_later(lessons):
@@ -173,6 +188,9 @@ def test_a_monthly_file_is_read_in_memory():
         assert one.first_hour == 480_000 and len(one.close) == 5
         assert one.close.tolist() == [2] * 5 and one.high.tolist() == [3, 3, 2, 2, 3]
         assert one.turnover.tolist() == [20, 20, 0, 0, 20] and one.bought.tolist() == [10, 11, 0, 0, 14]
+        # A market that was removed goes on in the files at its last price
+        bars = np.vstack([bars, [[h, 2, 2, 2, 0, 0, 0] for h in range(480_005, 480_009)]])
+        assert len(archive.on_a_grid("AUSDT", bars).close) == 5
 
 
 def test_a_whole_run_with_the_small_reader(library, tmp_path, monkeypatch):

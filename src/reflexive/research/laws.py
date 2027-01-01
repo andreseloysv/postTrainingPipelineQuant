@@ -153,14 +153,14 @@ def table(one: Series, crowd: Crowd) -> np.ndarray:
 
 
 def crowd(coins: list[Coin], ready: int = 2 * MONTH, turnover: float = 1e6) -> Crowd:
-    """Every coin counts alike from two months after it was listed, in months in which it was traded for a million a day."""
+    """Every coin counts alike from two months after it was listed, while it is traded, in months with a million a day."""
     first, last = min(c.first_hour for c in coins), max(c.first_hour + len(c.close) for c in coins)
     sums, count = np.zeros((5, last - first)), np.zeros(last - first)
     bitcoin = np.full(last - first, np.log(0.1))
     for coin in coins:
         one, at = series(coin), coin.first_hour - first
         here = slice(at, at + len(coin.close))
-        counts = mean(coin.turnover.astype(float), MONTH) * 24 > turnover
+        counts = (mean(coin.turnover.astype(float), MONTH) * 24 > turnover) & (coin.turnover > 0)
         counts[:ready] = False
         for i, x in enumerate((one.move, one.size, one.move**2, one.turnover, one.eager)):
             sums[i, here] += np.where(counts, x, 0)
