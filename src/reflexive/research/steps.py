@@ -143,9 +143,9 @@ def worth(library: Library, number: int, seed: int, part: str, known: tuple[int,
 _LIBRARY: Library | None = None
 
 
-def _open() -> None:
+def _open(months: tuple[str, ...]) -> None:
     global _LIBRARY
-    _LIBRARY = Library()
+    _LIBRARY = Library(months=months)
 
 
 def _call(job: tuple[Callable, tuple, dict]):
@@ -156,10 +156,10 @@ def _call(job: tuple[Callable, tuple, dict]):
 class Workers:
     """Processes that keep the archive in memory, 0.8 GB each. Jobs are functions that take the library first."""
 
-    def __init__(self, count: int = 4):
+    def __init__(self, count: int = 4, months: tuple[str, ...] = ()):
         os.environ.setdefault("OMP_NUM_THREADS", "1")
         os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
-        self._pool = ProcessPoolExecutor(count, mp_context=multiprocessing.get_context("spawn"), initializer=_open)
+        self._pool = ProcessPoolExecutor(count, mp_context=multiprocessing.get_context("spawn"), initializer=_open, initargs=(months,))
 
     def __enter__(self) -> Workers:
         return self
@@ -173,7 +173,7 @@ class Workers:
     def steps(self, make: Callable, jobs: Sequence[tuple], **settings) -> list[Step]:
         return [step for steps in self.all(make, jobs, **settings) for step in steps]
 
-    def programmes(self, choose: Callable[[list[Step]], np.ndarray], count: int, seed: int, part: str, house: bool = False, depth: int = DEPTH) -> tuple[list[tuple[int, ...]], list[float]]:
+    def programmes(self, choose: Callable[[list[Step]], np.ndarray], count: int, seed: int, part: str, house: bool = False, depth: int = DEPTH, then: Callable = worth) -> tuple[list[tuple[int, ...]], list]:
         """Somebody does research alone in `count` worlds until nothing is worth naming. Returns the laws and what they explain."""
         known: list[tuple[int, ...]] = [()] * count
         going = list(range(count))
@@ -182,4 +182,4 @@ class Workers:
             for i, k in zip(going, named, strict=True):
                 known[i] += (int(k),) if k != NONE else ()
             going = [i for i, k in zip(going, named, strict=True) if k != NONE]
-        return known, self.all(worth, [(i, seed, part, known[i], house) for i in range(count)])
+        return known, self.all(then, [(i, seed, part, known[i], house) for i in range(count)])

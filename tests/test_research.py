@@ -11,7 +11,7 @@ import pytest
 
 from reflexive.market import archive
 from reflexive.market.archive import Coin
-from reflexive.research import laws, notes, pooled, report, rivals, study
+from reflexive.research import forward, laws, notes, pooled, report, rivals, sources, study
 from reflexive.research import steps as research
 from reflexive.research.laws import NAMES, ORDER_FLOW, PLACE
 from reflexive.research.steps import LINES, NONE, OF
@@ -204,6 +204,7 @@ def test_lines_by_lot_keep_their_digits_and_lose_their_place(lessons):
         one, other = (notes.write(s, np.random.default_rng(0), 0).text for s in (step, mixed))
         digits = lambda text: sorted(re.findall(r"^[A-Z]\. (.+)$", text, re.MULTILINE))  # noqa: E731
         assert digits(one) == digits(other)
+        assert "the most first" in one and "first" not in other  # the notes promise no order that they do not have
     assert np.mean([replace(s, mixed=True).order[0] == s.order[0] for s in lessons]) < 0.3
 
 
@@ -283,3 +284,91 @@ def test_a_whole_run_with_the_small_reader(library, tmp_path, monkeypatch):
     everybody = {*shown["who"], *(row["who"] for rows in shown["alone"].values() for row in rows)}
     assert "own regression" in everybody
     assert all(re.search(rf'^  "?{name}"?: \[', script, re.MULTILINE) for name in everybody)
+
+
+class Here(research.Workers):
+    """The same work without other processes."""
+
+    def __init__(self, library):
+        self.library = library
+
+    def all(self, make, jobs, **settings):
+        return [make(self.library, *job, **settings) for job in jobs]
+
+
+@pytest.fixture(scope="module")
+def paid(library):
+    """The library with funding every eight hours, and strengths for the wide regression that are not fitted to anything."""
+    for k, (name, one) in enumerate(library.coins.items()):
+        settled = np.arange(one.first_hour - one.first_hour % 8, one.first_hour + len(one.close), 8)
+        library.__dict__.setdefault("rates", {})[name] = settled, 1e-4 * np.random.default_rng(k).normal(1, 2, len(settled))
+    library.__dict__.pop("everybody", None)
+    library.wide = np.append(library.house, np.random.default_rng(0).normal(0, 0.02, len(sources.NAMES)))
+    return library
+
+
+def until(library, last: int, count: int = 99) -> Library:
+    """The same coins, or the first ones of them, as they were known at the end of this hour."""
+    cut = lambda one: replace(one, **{c: getattr(one, c)[: last + 1 - one.first_hour] for c in archive.COLUMNS})  # noqa: E731
+    known = Library({name: cut(one) for name, one in list(library.coins.items())[:count]}, {})
+    known.house, known.wide = library.house, library.wide
+    known.rates = {name: tuple(x[settled <= last] for x in (settled, rate)) for name, (settled, rate) in library.rates.items()}
+    return known
+
+
+def test_the_wide_regression_reads_no_future(paid):
+    world, _ = paid.draw("gate", 0, 1)
+    hours = 3000
+    before, after = (x.everything(x.world("gate", world.coins, world.start))[:, 0, :hours] for x in (until(paid, world.start + hours), paid))
+    np.testing.assert_allclose(before, after, atol=1e-5)
+    assert len(before) == len(NAMES) + len(sources.NAMES) == len(paid.wide)
+
+
+def test_the_calendar_follows_the_clocks_of_new_york():
+    utc = lambda text: int(np.datetime64(text, "h").astype(int))  # noqa: E731
+    at = np.array([utc("2024-01-31T19"), utc("2024-03-20T18"), utc("2024-07-11T12"), utc("2024-07-11T13"), utc("2024-07-11T11"), utc("2024-07-13T12")])
+    says = sources.news(at)
+    fed, prices = says[:3], says[3:]
+    assert fed[0].tolist() == [1, 1, 0, 0, 0, 0] and prices.tolist() == [[0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0]]
+    week = sources.week(np.array([utc("2024-01-01T05"), utc("2024-07-01T04"), utc("2024-07-01T03")]))  # Monday begins there, twice, and an hour before
+    assert week.argmax(axis=0).tolist() == [0, 0, 167] and week.sum() == 3
+
+
+def test_memory_fades_and_funding_counts_after_it_was_settled():
+    once = np.zeros(200)
+    once[20] = 1
+    faded = sources.fading(once, 8)
+    assert faded[19] == 0 and faded[100] / faded[92] == pytest.approx(0.5) and sources.fading(np.ones(50), 4) == pytest.approx(1)
+    settled, hours = np.array([16, 24, 28]), np.arange(14, 30)
+    known = sources.rate(settled, np.array([1e-4, 3e-4, 2e-4]), hours)
+    assert np.isnan(known[:2]).all() and known[2] == known[9] == 1e-4 and known[10] == 3e-4
+    assert known[14] == pytest.approx(4e-4)  # for four hours, so twice as much for eight
+    assert np.isnan(sources.rate(np.zeros(0, int), np.zeros(0), hours)).all()
+
+
+def test_the_wide_regression_finds_an_hour_of_the_week(paid):
+    """Somebody makes moves larger in one hour of the week, on all coins. No law can say that."""
+    place = len(NAMES) + sources.KINDS["hours of the week"].index("Tuesday, 09:00 in New York")
+    drawn = {number: paid.draw("lessons", number, 0) for number in range(6)}
+    louder = {number: (replace(w, move=w.move * np.exp(0.7 * paid.everything(w)[place])), rng) for number, (w, rng) in drawn.items()}
+    fitted = lambda worlds: pooled.regression(Here(SimpleNamespace(draw=lambda part, number, seed: worlds[number], everything=paid.everything)), 6, 0, wide=True)  # noqa: E731
+    before, after = fitted(drawn), fitted(louder)
+    assert (after - before).argmax() == place and (after - before)[place] == pytest.approx(0.7, abs=0.05)
+
+
+def test_a_forecast_knows_nothing_of_the_months_that_it_is_judged_on(paid, lessons):
+    part, last = "from 2026-08", hour("2026-08-01") - 1
+    ways = {"fixed list": lambda steps, scores=rivals.fixed_list(lessons): rivals.choose(steps, scores(steps))}
+    known, whole = until(paid, last, 5), until(paid, hour("2026-12-01") - 1, 5)
+    then, later = (forward.forecast(Here(x), x, part, ways) for x in (known, whole))
+    assert then == later and len(then) == 5
+    for says in then.values():
+        assert set(says) == {"no law", "house model", "wide regression", "fixed list"} and "no law" in says["fixed list"]
+    judged = lambda first, coins=then: forward.judge(Here(whole), coins, part, forward._four("2026-08"), first, paid.house, paid.wide)  # noqa: E731
+    found = judged("2026-08-01")
+    assert list(found) == ["2026-08", "2026-09", "2026-10", "2026-11"]
+    assert found["2026-08"]["hours"] - judged("2026-08-02")["2026-08"]["hours"] == 24 * len(then)  # the first day does not count
+    # Who says what the description without laws says explains nothing
+    empty = {name: says | {"fixed list": {"no law": says["no law"]}} for name, says in then.items()}
+    assert judged("2026-08-01", empty)["2026-09"]["who"]["fixed list"]["explains"] == 0
+    assert found["2026-09"]["who"]["house model"]["explains"] > 3

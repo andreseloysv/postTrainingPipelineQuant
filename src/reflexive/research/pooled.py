@@ -4,6 +4,9 @@ The house model is one regression for all coins. It gives a strength to all laws
 lessons, and takes them to another coin as they are. Nothing is found out about that coin but how large its moves usually are.
 It explains more than any list of laws that somebody finds with four months of one coin, so research has to start where it ends.
 
+The wide regression does the same with everything that we can read, see sources.py. It came after the runs of the researcher, which
+start from the house model. `python -m reflexive.research.pooled` fits it and compares the two on the coins and months of the gate.
+
 `own` is for markets of another kind, which the house model was not made for: another regression, from their own past.
 """
 
@@ -11,11 +14,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from reflexive.research.laws import NAMES
 from reflexive.research.steps import Workers
-from reflexive.research.worlds import HOUSE, INFO, Library, World, density, fit, pull
+from reflexive.research.worlds import HOUSE, INFO, WIDE, Library, World, density, fit, pull
 
 _DOUBT = 0.01  # of all hours: keeps laws that say nearly the same from taking opposite sides
+_WIDE_DOUBT = 0.002  # of the hours that a reading speaks of: one hour of the week is rare, and a day of the Fed is rarer
 _DOUBTS = 1000 * 10 ** (np.arange(7) / 2)  # hours that the house model may be worth when markets learn from their own past
 
 
@@ -27,7 +30,7 @@ def prepare(workers: Workers, worlds: int = 640) -> None:
         np.save(HOUSE, strengths)
 
 
-def _level(world: World, coin: int, width: np.ndarray, hours: slice) -> float:
+def usual_size(world: World, coin: int, width: np.ndarray, hours: slice) -> float:
     """The usual size of moves, next to what the laws say."""
     on, level = world.traded[coin, hours], -0.4
     y, x = world.move[coin, hours][on], width[hours][on]
@@ -36,38 +39,42 @@ def _level(world: World, coin: int, width: np.ndarray, hours: slice) -> float:
     return level
 
 
-def _sums(library: Library, number: int, seed: int, part: str, strengths: np.ndarray, square: bool) -> tuple[np.ndarray, np.ndarray | None]:
-    """How much every strength would have to change in one world, and how the laws go together there."""
+def _sums(library: Library, number: int, seed: int, part: str, strengths: np.ndarray | float, square: bool, wide: bool) -> tuple[np.ndarray, np.ndarray | None]:
+    """How much every strength would have to change in one world, and how the readings go together there."""
     world, _ = library.draw(part, number, seed)
-    asks, together = np.zeros(len(NAMES)), np.zeros((len(NAMES), len(NAMES))) if square else None
+    table = library.everything(world) if wide else world.table
+    strengths = np.zeros(len(table)) + strengths
+    asks, together = np.zeros(len(table)), np.zeros((len(table), len(table))) if square else None
     for c, on in enumerate(world.traded):
-        x = world.table[:, c]
+        x = table[:, c]
         width = strengths.astype(np.float32) @ x
-        level = _level(world, c, width, slice(None))
+        level = usual_size(world, c, width, slice(None))
         asks += x[:, on] @ pull(world.move[c] * np.exp(-width - level))[on].astype(np.float32)
         if square:
             together += x[:, on] @ x[:, on].T
     return asks, together
 
 
-def regression(workers: Workers, worlds: int, seed: int, doubt: float = _DOUBT) -> np.ndarray:
-    strengths, inverse = np.zeros(len(NAMES)), None
+def regression(workers: Workers, worlds: int, seed: int, wide: bool = False) -> np.ndarray:
+    strengths, inverse = 0.0, None
     for turn in range(6):
-        sums = workers.all(_sums, [(i, seed, "lessons", strengths, turn == 0) for i in range(worlds)])
+        sums = workers.all(_sums, [(i, seed, "lessons", strengths, turn == 0, wide) for i in range(worlds)])
         if turn == 0:
             together = sum(s for _, s in sums)
-            inverse = np.linalg.inv(together + doubt * np.trace(together) / len(together) * np.eye(len(together)))
+            doubt = _WIDE_DOUBT * np.diag(together) if wide else np.full(len(together), _DOUBT * np.trace(together) / len(together))
+            inverse = np.linalg.inv(together + np.diag(doubt))
         strengths = strengths + inverse @ sum(a for a, _ in sums)
     return strengths
 
 
-def explains(library: Library, number: int, seed: int, part: str) -> float:
+def explains(library: Library, number: int, seed: int, part: str, wide: bool = False) -> float:
     """What it explains in the months after, counted like `worlds.explained`."""
     world, _ = library.draw(part, number, seed)
+    strengths, table = (library.wide, library.everything(world)) if wide else (library.house, world.table)
     none, total, later = fit(world, []), 0.0, world.traded[:, world.past :]
     for c, on in enumerate(later):
-        width = library.house @ world.table[:, c].astype(float)
-        level = _level(world, c, width, slice(0, world.past))
+        width = strengths @ table[:, c].astype(float)
+        level = usual_size(world, c, width, slice(0, world.past))
         y = world.move[c, world.past :][on]
         total += (density(y, width[world.past :][on] + level) - density(y, none[-1])).sum()
     return float(total / later.sum() * 1000)
@@ -108,3 +115,30 @@ def own(library: Library, count: int, seed: int, part: str) -> list[float]:
         x, y = _hours(world, slice(past, None))
         explains.append(float((density(y, strengths @ x + level) - density(y, fit(world, [])[-1])).mean() * 1000))
     return explains
+
+
+def _both(library: Library, number: int, seed: int, part: str) -> tuple[int, float, float]:
+    return library.draw(part, number, seed)[0].moment, *(explains(library, number, seed, part, wide) for wide in (False, True))
+
+
+def compare(workers: Workers, part: str, count: int, seed: int) -> dict[str, float]:
+    """What the two regressions explain in the same worlds. The errors count pieces of two months, as coins move together."""
+    moment, house, wide = np.array(workers.all(_both, [(i, seed, part) for i in range(count)])).T
+    by = lambda x: np.bincount(np.unique(moment, return_inverse=True)[1], x) / np.unique(moment, return_counts=True)[1]  # noqa: E731
+    error = lambda x: float(by(x).std(ddof=1) / len(by(x)) ** 0.5)  # noqa: E731
+    return {"house": house.mean(), "house_error": error(house), "wide": wide.mean(), "wide_error": error(wide), "more": (wide - house).mean(),
+            "more_error": error(wide - house), "better": int((by(wide - house) > 0).sum()), "moments": len(by(house)), "worlds_better": float(np.mean(wide > house))}
+
+
+def main() -> None:
+    with Workers(3) as workers:
+        prepare(workers)
+        if not WIDE.exists():
+            np.save(WIDE, regression(workers, 640, 0, wide=True))
+        r = compare(workers, "gate", 160, 4)
+    print(f"gate: house model {r['house']:.1f} ± {r['house_error']:.1f} nats per 1,000 hours, wide regression {r['wide']:.1f} ± {r['wide_error']:.1f}: "
+          f"{r['more']:+.1f} ± {r['more_error']:.1f}, better in {r['better']} of {r['moments']} pieces of two months and in {r['worlds_better']:.0%} of the worlds")
+
+
+if __name__ == "__main__":
+    main()

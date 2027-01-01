@@ -152,19 +152,25 @@ def table(one: Series, crowd: Crowd) -> np.ndarray:
     return out
 
 
-def crowd(coins: list[Coin], ready: int = 2 * MONTH, turnover: float = 1e6) -> Crowd:
-    """Every coin counts alike from two months after it was listed, while it is traded, in months with a million a day."""
+def counts(coin: Coin) -> np.ndarray:
+    """Per hour: does the coin belong to the crowd? From two months after it was listed, while it is traded, in months with a
+    million a day."""
+    some = (mean(coin.turnover.astype(float), MONTH) * 24 > 1e6) & (coin.turnover > 0)
+    some[: 2 * MONTH] = False
+    return some
+
+
+def crowd(coins: list[Coin]) -> Crowd:
+    """Every coin that counts does so alike."""
     first, last = min(c.first_hour for c in coins), max(c.first_hour + len(c.close) for c in coins)
     sums, count = np.zeros((5, last - first)), np.zeros(last - first)
     bitcoin = np.full(last - first, np.log(0.1))
     for coin in coins:
         one, at = series(coin), coin.first_hour - first
-        here = slice(at, at + len(coin.close))
-        counts = (mean(coin.turnover.astype(float), MONTH) * 24 > turnover) & (coin.turnover > 0)
-        counts[:ready] = False
+        here, some = slice(at, at + len(coin.close)), counts(coin)
         for i, x in enumerate((one.move, one.size, one.move**2, one.turnover, one.eager)):
-            sums[i, here] += np.where(counts, x, 0)
-        count[here] += counts
+            sums[i, here] += np.where(some, x, 0)
+        count[here] += some
         if coin.name == "BTCUSDT":
             bitcoin[here] = one.size
     move, size, square, busy, eager = sums / np.maximum(count, 1)

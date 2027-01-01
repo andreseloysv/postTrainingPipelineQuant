@@ -28,10 +28,10 @@ from pathlib import Path
 import numpy as np
 
 from reflexive.market import archive
-from reflexive.research import laws
+from reflexive.research import laws, sources
 from reflexive.research.laws import MONTH, NAMES, PLACE
 
-HOUSE = Path("data/house.npy")  # the strengths of the house model, see pooled.py
+HOUSE, WIDE = Path("data/house.npy"), Path("data/wide.npy")  # the strengths of the two regressions, see pooled.py
 PRICE = 1.0  # what a law has to explain before it is worth having; about what the luckiest of 200 false ones seems to explain
 _TAILS = 3.0  # a Student t with three degrees of freedom: crashes are part of the market
 INFO = 2 * _TAILS / (_TAILS + 3)  # what one hour can tell about the size of moves
@@ -54,6 +54,7 @@ class Part:
     warm: int = 2 * MONTH
     past: int = 2920
     future: int = 2920
+    least: int = MONTH  # hours of the future that must be there
 
 
 PARTS = {
@@ -65,6 +66,16 @@ PARTS = {
     "shares": Part((0, 10), "2026-06-01", "2026-12-01", True, True, MONTH, 2920, 1460),
     "coins, same months": Part((8, 10), "2026-06-01", "2026-12-01", False, True, MONTH, 2920, 1460),
 }
+
+
+def part_of(name: str) -> Part:
+    """One of PARTS. Or "from 2027-01": all coins that were traded until then, and four months to judge, even if none of them has
+    happened yet. See forward.py."""
+    if name in PARTS:
+        return PARTS[name]
+    now, future = hour(f"{name.removeprefix('from ')}-01") - 1, 124 * 24
+    first, last = (str(np.datetime64(at, "h")) for at in (now, now + future))
+    return Part((0, 10), first, last, alone=True, future=future, least=0)
 
 
 def group(coin: str) -> int:
@@ -105,10 +116,12 @@ class Library:
 
     coins: dict[str, archive.Coin] = field(default_factory=dict)
     shares: dict[str, archive.Coin] = field(default_factory=dict)
+    months: tuple[str, ...] = ()  # later ones, to be added to the coins of the archive
 
     def __post_init__(self):
         if not self.coins:
-            self.coins, self.shares = ({n: archive.load(n, f) for n in archive.stored(f)} for f in (archive.COINS, archive.SHARES))
+            self.coins = {n: archive.grown(archive.load(n, archive.COINS), self.months) for n in archive.stored(archive.COINS)}
+            self.shares = {n: archive.load(n, archive.SHARES) for n in archive.stored(archive.SHARES)}
         if not self.coins:
             raise ValueError("there are no prices yet: python -m reflexive.market.archive downloads them, about 630 MB")
         self.crowd = laws.crowd(list(self.coins.values()))
@@ -117,6 +130,41 @@ class Library:
     @cached_property
     def house(self) -> np.ndarray:
         return np.load(HOUSE)
+
+    @cached_property
+    def wide(self) -> np.ndarray:
+        return np.load(WIDE)
+
+    @cached_property
+    def rates(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+        return {name: archive.rates(name, self.months) for name in self.coins}
+
+    @cached_property
+    def everybody(self) -> np.ndarray:
+        """The mean funding rate of all coins for every hour of the crowd."""
+        first, many = self.crowd.first_hour, len(self.crowd.move)
+        total, count = np.zeros(many), np.zeros(many)
+        for name, coin in self.coins.items():
+            paid = sources.rate(*self.rates[name], coin.first_hour + np.arange(len(coin.close)))
+            here, some = slice(coin.first_hour - first, coin.first_hour - first + len(paid)), laws.counts(coin) & ~np.isnan(paid)
+            total[here] += np.where(some, paid.clip(-0.005, 0.005), 0)
+            count[here] += some
+        return np.where(count > 0, total / np.maximum(count, 1), sources.USUAL_RATE)
+
+    def everything(self, world: World) -> np.ndarray:
+        """[laws and the readings of sources.py, coins, hours]: what the wide regression reads, hour by hour like `world.table`."""
+        hours = world.move.shape[1]
+        return np.concatenate([world.table, np.stack([self._sources(name, world.start, hours) for name in world.coins], axis=1)])
+
+    def _sources(self, name: str, start: int, hours: int) -> np.ndarray:
+        coin = self.coins[name] if name in self.coins else self.shares[name]
+        a, b = max(start - 4 * MONTH - coin.first_hour, 0), min(start + hours - coin.first_hour, len(coin.close))
+        cut = _cut(coin, a, b)
+        at = cut.first_hour + np.arange(b - a)
+        paid = sources.rate(*self.rates.get(name, (np.zeros(0, int), np.zeros(0))), at)
+        rows = [sources.week(at + 1), sources.funding(paid, self.everybody[at - self.crowd.first_hour]), sources.news(at + 1),
+                sources.memory(cut, laws.series(cut), self.crowd, coin.first_hour)]
+        return _fill(np.concatenate(rows)[:, start - cut.first_hour :], hours)
 
     def _markets(self, where: Part) -> dict[str, archive.Coin]:
         some = self.shares if where.shares else self.coins
@@ -136,16 +184,16 @@ class Library:
         """Who can be had at this hour. The past decides, also about those who will leave. But with less than a month to go there
         is nothing to judge."""
         ages = {name: (coin, now - coin.first_hour) for name, coin in self._markets(where).items()}
-        return [n for n, (coin, at) in ages.items() if 0 < at < len(coin.close) - MONTH and self._usable(n, coin, where)[at]]
+        return [n for n, (coin, at) in ages.items() if 0 < at < len(coin.close) - where.least and self._usable(n, coin, where)[at]]
 
     def alone(self, part: str) -> list[str]:
         """The markets of a part in which every market is a world."""
-        where = PARTS[part]
+        where = part_of(part)
         return self._there(hour(where.last) - where.future, where)
 
     def draw(self, part: str, number: int, seed: int) -> tuple[World, np.random.Generator]:
         """A world of a part, and the random numbers that belong to it, so that no world depends on the others."""
-        where, rng = PARTS[part], np.random.default_rng([seed, number, list(PARTS).index(part)])
+        where, rng = part_of(part), np.random.default_rng([seed, number, [*PARTS, part].index(part)])
         if where.alone:
             return self.world(part, (self.alone(part)[number],), hour(where.last) - where.future - where.past), rng
         while True:
@@ -156,13 +204,13 @@ class Library:
     def world(self, part: str, coins: tuple[str, ...], start: int, planted: dict[str, float] | None = None) -> World:
         """Several coins share the strength of every law. `planted` laws act on the prices themselves, and everything that is
         read from prices follows. They must not read prices: then what they say stays what it was."""
-        where, tables, moves, traded = PARTS[part], [], [], []
+        where, tables, moves, traded = part_of(part), [], [], []
         warm, whole = where.warm, where.past + where.future
         for name in coins:
             coin = (self.shares if where.shares else self.coins)[name]
             a = start - warm - coin.first_hour
             b = min(a + warm + whole + 1, len(coin.close))
-            cut = replace(coin, first_hour=coin.first_hour + a, **{c: getattr(coin, c)[a:b] for c in archive.COLUMNS})
+            cut = _cut(coin, a, b)
             one = laws.series(cut)
             table = laws.table(one, self.crowd)
             if planted:
@@ -177,6 +225,10 @@ class Library:
             busy = cut.turnover > 0
             traded.append(_fill(busy[warm + 1 :] & busy[warm:-1], whole))
         return World(coins, start, where.past, np.stack(tables, axis=1), np.stack(moves), np.stack(traded), planted=tuple((planted or {}).items()))
+
+
+def _cut(coin: archive.Coin, a: int, b: int) -> archive.Coin:
+    return replace(coin, first_hour=coin.first_hour + a, **{column: getattr(coin, column)[a:b] for column in archive.COLUMNS})
 
 
 def _fill(x: np.ndarray, hours: int) -> np.ndarray:
@@ -240,7 +292,7 @@ def offers(world: World, known: list[int]) -> Offers:
     strength = old / (size * INFO + _DOUBT)
     if world.shuffled:
         new = np.zeros(many)
-    pays = (strength * new - strength**2 * later * INFO / 2) / world.traded[:, past:].sum() * 1000 - PRICE
+    pays = (strength * new - strength**2 * later * INFO / 2) / max(world.traded[:, past:].sum(), 1) * 1000 - PRICE
     seems = strength * old / 2 / world.traded[:, :past].sum() * 1000 - PRICE
     pays[known] = seems[known] = -PRICE  # a law that is known adds nothing and still has its price
     return Offers(pays, seems, old / np.sqrt(np.maximum(size, 1) * INFO))

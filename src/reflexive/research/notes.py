@@ -66,8 +66,8 @@ def write(step: Step, rng: np.random.Generator, invented: float = 0.0) -> Notes:
     known = "\n".join(["- one regression for all coins"] * step.house + [f"- {' '.join([*_how(k), called[OF[k]]])}" for k in step.known if step.there[OF[k]]]) or "- none yet"
     text = (
         f"Laws that are known:\n{known}\n\n"
-        "What can be read, and what the known laws still miss when it is high (+ larger moves, - smaller moves, from 0 to 9), "
-        "the most first:\n"
+        "What can be read, and what the known laws still miss when it is high (+ larger moves, - smaller moves, from 0 to 9)"
+        + ("" if step.mixed else ", the most first") + ":\n"
         + "\n".join(lines) + "\n\nName the next law: span, use, letter. Or none."
     )
     replies = {int(k): " ".join([*_how(k), letters[OF[k]]]) for k in np.flatnonzero(step.open[:-1])}

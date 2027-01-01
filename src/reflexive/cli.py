@@ -37,6 +37,7 @@ def main(argv: list[str] | None = None) -> None:
 
     research = commands.add_parser("research", help="teach a model to name the next law of a real market")
     research.add_argument("--learner", choices=("words", "numbers"), default="words", help="the language model, or a small reader in its place")
+    research.add_argument("--mixed", action="store_true", help="the lines of the notes in an order by lot, not the clearest one first")
     research.add_argument("--steps", type=int, default=320)
     research.add_argument("--seed", type=int, default=1)
     research.set_defaults(do=_research)
@@ -120,7 +121,7 @@ def _research(args) -> None:
     store = Store(args.folder / "research.db")  # its events are others than those of the trading runs
     store.subscribe(say)
     rate = {} if args.learner == "words" else {"rate": 0.02}
-    Study(Settings(learner=args.learner, steps=args.steps, seed=args.seed, **rate), store, args.folder, _until_told()).run()
+    Study(Settings(learner=args.learner, steps=args.steps, seed=args.seed, mixed=args.mixed, **rate), store, args.folder, _until_told()).run()
 
 
 def _say(event: dict) -> None:

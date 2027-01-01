@@ -45,6 +45,7 @@ class Settings:
     cover: float = 0.1  # and what was right here
     scale: float = 3.0  # nats per 1,000 coin-hours: a law that pays less is no full success, even if nothing pays more
     invented: float = 0.5  # share of the quantities with a name that was made up
+    mixed: bool = False  # the lines of the notes stand in an order by lot, otherwise the one with the clearest law comes first
     gate_worlds: int = 100
     exam_worlds: int = 320
     confidence: float = 0.95
@@ -83,14 +84,14 @@ class Study:
         with Workers() as workers:
             pooled.prepare(workers)
             worlds = s.steps * s.batch // DEPTH + 1
-            self.lessons = workers.steps(lesson_steps, [(i, s.seed) for i in range(worlds)])
+            self.lessons = self._asked(workers.steps(lesson_steps, [(i, s.seed) for i in range(worlds)]))
             # Every run is judged by the same questions
-            self.gate_steps = [
+            self.gate_steps = self._asked([
                 *workers.steps(real_steps, [(i, 1, "gate") for i in range(s.gate_worlds)]),
                 *workers.steps(real_steps, [(i, 4, "gate", False, True) for i in range(s.gate_worlds * 2 // 5)]),
                 *workers.steps(hidden_step, [(i, 2, "gate", kind, 0.4) for i in range(s.gate_worlds * 3 // 10) for kind in ("clock", "turnover")]),
                 *workers.steps(real_steps, [(i, 3, "gate", True, i % 2 == 1) for i in range(s.gate_worlds * 3 // 10)]),
-            ]
+            ])
         self._simple = {"fixed list": rivals.fixed_list(self.lessons), "first line": rivals.first_line(self.lessons, s.scale)}
         self.learner = self._make_learner()
         self._emit(
@@ -104,6 +105,9 @@ class Study:
         # The first champion is the better one of two simple rules: to know a good list and read nothing, or to read and know nothing
         earned = [self._report(name, way)["earned"] for name, way in self._simple.items()]
         self._champion, self._champion_earned = None, max(earned, key=np.mean)
+
+    def _asked(self, steps: list[Step]) -> list[Step]:
+        return [replace(step, mixed=True) for step in steps] if self.settings.mixed else steps
 
     def _make_learner(self) -> Learner:
         if self.settings.learner == "numbers":
@@ -171,10 +175,7 @@ class Study:
         s = self.settings
         self.learner.set_state(self._average if self._champion is None else self._champion)
         self.learner.save(self.folder / "examined")
-        small = ByNumbers()
-        order, rng = np.random.default_rng([s.seed, 5]).permutation(len(self.lessons)), np.random.default_rng(0)
-        for k in range(len(order) // 16):
-            small.learn([self.lessons[i] for i in order[k * 16 : (k + 1) * 16]], Aim(s.charge, s.cover), s.scale, 0.02 * (1 - 0.8 * k * 16 / len(order)))
+        small, rng = small_reader(self.lessons, s), np.random.default_rng(0)
         ways = {
             "learner": self.learner.scores, "small reader": small.scores, **self._simple, "full search": rivals.full_search,
             "30 tries by lot": rivals.some_tries(30, rng), "hindsight": rivals.hindsight,
@@ -186,7 +187,7 @@ class Study:
             for kind in KINDS:
                 for strength in STRENGTHS:
                     questions[f"{kind} {strength}"] = workers.steps(hidden_step, [(i, 3, "exam", kind, strength) for i in range(s.exam_worlds // 8)])
-            kept = {}
+            questions, kept = {name: self._asked(steps) for name, steps in questions.items()}, {}
             for name, steps in questions.items():
                 for who, way in ways.items():
                     scores = way(steps)
@@ -195,9 +196,9 @@ class Study:
                         kept[f"{who}, {name}"] = scores.astype(np.float32)
                     self._emit("exam", part=name, who=who, **_verdict(steps, named))
             # What the notes give away: the names of what they speak of, and the place of the clearest line
-            mixed = [replace(s, mixed=True) for s in questions["real"]]
+            other = [replace(step, mixed=not s.mixed) for step in questions["real"]]
             for who, reader in (("learner", self.learner), ("small reader", small)):
-                for name, steps, names in (("no names", questions["real"], False), ("lines by lot", mixed, True)):
+                for name, steps, names in (("no names", questions["real"], False), ("clearest line first" if s.mixed else "lines by lot", other, True)):
                     self._emit("exam", part=name, who=who, **_verdict(steps, rivals.choose(steps, reader.scores(steps, names=names))))
             np.savez_compressed(self.folder / "exam.npz", **kept)
             markets = Library()
@@ -205,8 +206,16 @@ class Study:
                 self._emit("programme", part=part, who="house model", laws=[[]] * count, explains=workers.all(pooled.explains, [(i, 4, part) for i in range(count)]))
                 for house in (False, True):
                     for who, way in ways.items():
-                        known, worth = workers.programmes(lambda steps, way=way: rivals.choose(steps, way(steps)), count, 4, part, house)
+                        known, worth = workers.programmes(lambda steps, way=way: rivals.choose(steps, way(self._asked(steps))), count, 4, part, house)
                         self._emit("programme", part=part + ", house" * house, who=who, laws=[[NAMES[k] for k in some] for some in known], explains=worth)
+
+
+def small_reader(lessons: list[Step], s: Settings) -> ByNumbers:
+    """It sees every lesson once, as the language model does."""
+    small, order = ByNumbers(), np.random.default_rng([s.seed, 5]).permutation(len(lessons))
+    for k in range(len(order) // 16):
+        small.learn([lessons[i] for i in order[k * 16 : (k + 1) * 16]], Aim(s.charge, s.cover), s.scale, 0.02 * (1 - 0.8 * k * 16 / len(order)))
+    return small
 
 
 def _found(steps: list[Step], named: np.ndarray) -> dict[str, float]:
