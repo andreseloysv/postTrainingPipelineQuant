@@ -256,7 +256,8 @@ by then. But with 38% of the hidden laws found, run 4 would have failed at the f
 As a measuring stick it works: the same questions, rivals and controls say the same in four runs. As a researcher the model is not
 needed here. What it knows about laws that last fits into a list, and one regression explains more than all of them. If a model is
 to win here, it needs something to read that does not fit into a column of numbers, such as what the exchange announces, and it may
-have to be a larger one, see [what others have found](#what-others-have-found). We have not tried that yet.
+have to be a larger one, see [what others have found](#what-others-have-found). The first step of that
+[found nothing](#what-exchanges-announce).
 
 ## A regression that reads more
 
@@ -293,7 +294,78 @@ one. The model explains 45.7 when it works alone.
   then from the best ones. Three of them hold in later months and say different things. Together they bring +0.7 ± 0.3 at the gate.
 
 A language model that writes formulas would have to beat that search, and there is less than one nat to win where the regression
-took sixteen. So we did not train one.
+took sixteen. We trained one all the same, [below](#a-model-that-writes-formulas).
+
+## Two more tries, both on the side
+
+Two questions were still open on this page, so we tried them on January 1, 2027. The code is not part of the project, and the exam
+stayed closed.
+
+### What exchanges announce
+
+If the next law is not in the numbers, it may be in something that the regression does not read.
+[TickListing](https://github.com/ticklisting/crypto-exchange-listings) keeps a public list of 4,702 posts since 2017 in which an
+exchange says that it lists or removes a coin, with the coin, the kind and the time (CC BY 4.0). It holds no texts. Before fetching
+any we asked, without a model: does it help to know that there was a post?
+
+It does not. When a coin is listed in Korea or in the US, or when Binance removes it, its moves in that hour are 5 to 10 times as
+large as expected. One hour later the regression has seen most of that. Knowing the posts adds 0.001 ± 0.005 nats per 1,000 hours,
+judged on 155 of them from 2024 to May 2025. Even somebody who knew how strong the day after every single post would be could add only
+0.004, where the regression that reads more had added 16. So we left the texts where they are.
+
+On the way we met a direction. After a listing on Upbit or Bithumb a coin falls against all others by about 5% in a day. We made it a
+rule: sell the coin's future at the end of that hour, buy all coins, and close both a day later, with costs that we assumed and the
+funding as it was paid.
+
+| Posts from                                 | Trades |  Left per trade | Worst trade |
+| ------------------------------------------ | -----: | --------------: | ----------: |
+| 2021 to 2023                               |     61 |     +4.3 ± 1.1% |        −23% |
+| 2024 to May 2025                           |     94 |     +2.2 ± 1.7% |       −105% |
+| June 2025 to November 2026, looked at once |    148 | **+0.8 ± 2.5%** |       −325% |
+| December 2026                              |     22 |   −11.1 ± 12.5% |       −316% |
+
+Seven trades in ten win, and then one loses three times the stake. That is no edge. Holding longer did better in the first three
+periods, most of all a week (+6.9 ± 2.4%, +3.6 ± 1.9% and +4.2 ± 2.5%), but that is one of a dozen variants that we looked at. Only new
+months can say more.
+
+### A model that writes formulas
+
+Models with one to four billion weights wrote better programs after they had learned from their own search, in
+[EvoTune](https://arxiv.org/abs/2504.05108). Does ours, with 0.6 billion, write better formulas than an ordinary search?
+
+Everybody may try 1,344 formulas and starts from the same 64 by lot. A mark is what a formula alone explains on the coins and years of
+the lessons. The ordinary search changes the best formulas so far and puts pieces of them together. The model reads eight good ones
+with their marks and writes the next, and after every round it learns to write the better ones when it is shown worse ones. As it
+comes, 1 in 128 of its answers is a formula that can be read. So all arms with a model start from the same one, which has learned to
+write formulas and to put pieces together without seeing any real mark. No setting was chosen on these six seeds.
+
+| Who searches                                  | Seeds | Best mark | That formula at the gate |
+| --------------------------------------------- | ----: | --------: | -----------------------: |
+| By lot                                        |     6 |      44.9 |               39.5 ± 1.6 |
+| The model, without learning from marks        |     3 |      48.1 |               42.8 ± 1.3 |
+| The model, taught with marks dealt out by lot |     3 |      41.5 |               32.5 ± 1.4 |
+| The model, taught with its own marks          |     6 |      51.0 |               45.6 ± 0.6 |
+| Ordinary search, as we first wrote it         |     6 |      49.8 |               45.6 ± 0.8 |
+| Ordinary search, tuned                        |     6 |  **53.4** |           **50.0 ± 0.4** |
+| Half of each                                  |     6 |      53.0 |               48.2 ± 0.5 |
+
+All of it in nats per 1,000 hours. The regression that reads more explains 69.7 on the same hours of the gate.
+
+**Learning works, and it is not needed.** Its own marks help the model in all three seeds that can be compared: +2.7 ± 0.1 in the best
+mark and +2.3 ± 0.8 at the gate. With marks dealt out by lot it gets worse. But the tuned search beats it on all six seeds, with half a
+minute on the processor instead of five on the graphics chip. The model settles on one family of short formulas and writes variants of
+it, while the search goes on building. Half of each is no better than the search alone.
+
+**The rival has to be tuned as hard as the model.** On the first three seeds the model looked like the winner, with 52.3 against 49.3.
+Then the ordinary search got 14 settings to choose from, and that turned it around. A greedier way to teach the model got stuck on one
+seed of three.
+
+**Where next to nothing is left, a better searcher does worse.** The same game on what the regression that reads more leaves over: at
+the gate the best formula by lot pays −0.18 ± 0.25, that of the first search −0.39 ± 0.22, that of the tuned one −0.59 ± 0.22 (four
+seeds each) and that of the model −0.53 ± 0.07 (two seeds). Little but noise is left there, and who searches better finds more of it.
+
+The first form of this game was ten formulas, one after another. By lot and the ordinary search came out level in it (50.1 and 50.2 at
+the gate, four seeds), so it could not tell a good searcher from a bad one. We dropped it before the model had finished it once.
 
 ## What others have found
 
