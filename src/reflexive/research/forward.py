@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 from reflexive.market import books
+from reflexive.research import sources
 from reflexive.research.laws import NAMES, PLACE
 from reflexive.research.pooled import usual_size
 from reflexive.research.steps import Step, Workers
@@ -38,6 +39,7 @@ PART, FIRST = "from 2027-01", "2027-01-02"  # a day is left for the file to beco
 REHEARSAL = "2026-12"  # the month before: nothing was chosen with it, but it was over when the file was made
 BEFORE = [f"{year}-{month}" for year in (2024, 2025, 2026) for month in ("01", "05", "09")]
 NOTHING, HOUSE, WIDE = "no law", "house model", "wide regression"
+READINGS = (*NAMES, *sources.NAMES)
 
 
 def _levels(library: Library, number: int, seed: int, part: str) -> tuple[str, dict[str, float]]:
@@ -120,15 +122,16 @@ def history(workers: Workers, library: Library, end: str) -> dict[str, dict]:
 
 
 def _books(months: Sequence[str], chosen: list[tuple[str, int]] | None = None) -> tuple[list[tuple[str, int]], dict[str, dict]]:
-    """What the five books earned in every month, in percent of the money on one side, next to bitcoin and to all books together."""
+    """What the five books earned in every month, in percent of the money on one side, next to bitcoin and to all books together. The
+    first month of the forecasts begins with the close of the day before the first one that counts."""
     d = books.load(months)
     every = books.every(d)
     chosen = chosen or books.best(d, every)
     bitcoin = np.nan_to_num(np.expm1(np.diff(np.log(d.close[d.names.index("BTCUSDT")]), append=np.nan)))
     lines = {"five books": np.mean([every[key] for key in chosen], axis=0), "all 60 books": np.mean(list(every.values()), axis=0), "bitcoin": bitcoin}
     calendar = [str(m) for m in np.arange(np.datetime64("2024-01"), np.datetime64(int(d.date[-1]), "D").astype("datetime64[M]") + np.timedelta64(1, "M"))]
-    full = [m for m in calendar if books.days_of(d, m).sum() >= 28]
-    return chosen, {m: {name: float(x[books.days_of(d, m)].sum() * 100) for name, x in lines.items()} for m in full}
+    days = {m: books.days_of(d, m) & ((m < FIRST[:7]) | (d.date >= books.day(FIRST) - 1)) for m in calendar if books.days_of(d, m).sum() >= 28}
+    return chosen, {m: {name: float(x[some].sum() * 100) for name, x in lines.items()} for m, some in days.items()}
 
 
 def freeze(ways: dict[str, Callable[[Sequence[Step]], np.ndarray]], models: dict[str, Path]) -> None:
@@ -146,7 +149,7 @@ def freeze(ways: dict[str, Callable[[Sequence[Step]], np.ndarray]], models: dict
     frozen = {
         "counts from": f"{FIRST}T00:00Z", "past": ["2026-09-01T07:00Z", "2026-12-31T23:59Z"],
         "models": {name: {"weights": hashlib.sha256((folder / "adapters.safetensors").read_bytes()).hexdigest()} for name, folder in models.items()},
-        "books": {"signal and days held": chosen, "costs": books.COST}, HOUSE: dict(zip(NAMES, library.house, strict=True)), WIDE: library.wide, "coins": coins,
+        "books": {"signal and days held": chosen, "costs": books.COST}, HOUSE: dict(zip(NAMES, library.house, strict=True)), WIDE: dict(zip(READINGS, library.wide, strict=True)), "coins": coins,
     }
     FROZEN.write_text(json.dumps(plain(frozen, 5), separators=(",", ":")).replace('},"', '},\n"') + "\n")  # a line for every coin
     _keep({"first": FIRST, "coins": len(coins), "regressions": before, "books": earned})
@@ -159,9 +162,11 @@ def _keep(results: dict) -> None:
 
 def add(months: list[str]) -> dict:
     """Judges the frozen forecasts on months that are over, and keeps what came out next to the months before."""
+    if wrong := sorted(set(months) - set(_four(FIRST[:7]))):
+        raise ValueError(f"The forecasts are for {FIRST[:7]} and the three months after it, not for {', '.join(wrong)}")
     frozen, results = json.loads(FROZEN.read_text()), json.loads(RESULTS.read_text())
     stored = [REHEARSAL, *sorted({month for month in results["regressions"] if month > REHEARSAL} | set(months))]
-    house, wide = np.array([frozen[HOUSE][name] for name in NAMES]), np.array(frozen[WIDE])
+    house, wide = (np.array([frozen[who][name] for name in names]) for who, names in ((HOUSE, NAMES), (WIDE, READINGS)))
     with Workers(3, tuple(stored)) as workers:
         results["regressions"] |= judge(workers, frozen["coins"], PART, stored[1:], FIRST, house, wide)
     results["books"] = _books(stored, [(name, hold) for name, hold in frozen["books"]["signal and days held"]])[1]
