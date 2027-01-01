@@ -52,6 +52,23 @@ def test_the_days_of_a_month_begin_with_the_close_before_it(days):
     assert len(some) == 28 and some[0] == books.day("2023-01-31") and some[-1] == books.day("2023-02-27")
 
 
+def test_the_archive_ends_in_the_same_month_for_everybody(monkeypatch):
+    names = [f"data/A/1h/AUSDT-1h-{month}.zip{more}" for month in ("2026-12", "2026-11", "2024-02") for more in ("", ".CHECKSUM")]
+    monkeypatch.setattr(archive, "_list", lambda prefix: ([(name, 5) for name in names], []))
+    assert [name[-11:] for name, _ in archive._monthly("data/A/1h/")] == ["2024-02.zip", "2026-11.zip"]
+
+
+def test_shares_are_known_where_the_exchange_does_not_answer(monkeypatch):
+    def refused(host, path):
+        raise ValueError(f"{host}{path} answers 451")
+
+    monkeypatch.setattr(archive, "_get", refused)
+    kind = archive.kinds()
+    assert kind["TSLAUSDT"] == kind["ANTUSDT"] == "EQUITY" and kind["XAUUSDT"] == "COMMODITY" and "BTCUSDT" not in kind
+    monkeypatch.setattr(archive, "_get", lambda host, path: json.dumps({"symbols": [{"symbol": "BTCUSDT", "underlyingType": "COIN"}]}).encode())
+    assert archive.kinds() == kind | {"BTCUSDT": "COIN"}
+
+
 def test_later_months_are_added_once_and_only_when_they_are_over(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     first = int(np.datetime64("2026-11-01", "h").astype(int))

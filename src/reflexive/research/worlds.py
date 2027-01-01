@@ -123,7 +123,7 @@ class Library:
             self.coins = {n: archive.grown(archive.load(n, archive.COINS), self.months) for n in archive.stored(archive.COINS)}
             self.shares = {n: archive.load(n, archive.SHARES) for n in archive.stored(archive.SHARES)}
         if not self.coins:
-            raise ValueError("there are no prices yet: python -m reflexive.market.archive downloads them, about 630 MB")
+            raise ValueError("there are no prices yet: python -m reflexive.market.archive downloads them, about 700 MB")
         self.crowd = laws.crowd(list(self.coins.values()))
         self._ready: dict[tuple[str, int], np.ndarray] = {}
 

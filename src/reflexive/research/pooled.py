@@ -5,17 +5,27 @@ lessons, and takes them to another coin as they are. Nothing is found out about 
 It explains more than any list of laws that somebody finds with four months of one coin, so research has to start where it ends.
 
 The wide regression does the same with everything that we can read, see sources.py. It came after the runs of the researcher, which
-start from the house model. `python -m reflexive.research.pooled` fits it and compares the two on the coins and months of the gate.
+start from the house model. Everything about it was chosen on lessons and gate, and then it took the exam once.
+`python -m reflexive.research.pooled` makes all of these numbers again.
 
 `own` is for markets of another kind, which the house model was not made for: another regression, from their own past.
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
 import numpy as np
 
+from reflexive.research import sources
+from reflexive.research.laws import NAMES
 from reflexive.research.steps import Workers
 from reflexive.research.worlds import HOUSE, INFO, WIDE, Library, World, density, fit, pull
+from reflexive.store import plain
+
+TARGET = Path(__file__).parents[1] / "ui" / "recorded" / "regressions.json"
 
 _DOUBT = 0.01  # of all hours: keeps laws that say nearly the same from taking opposite sides
 _WIDE_DOUBT = 0.002  # of the hours that a reading speaks of: one hour of the week is rare, and a day of the Fed is rarer
@@ -39,38 +49,44 @@ def usual_size(world: World, coin: int, width: np.ndarray, hours: slice) -> floa
     return level
 
 
-def _sums(library: Library, number: int, seed: int, part: str, strengths: np.ndarray | float, square: bool, wide: bool) -> tuple[np.ndarray, np.ndarray | None]:
-    """How much every strength would have to change in one world, and how the readings go together there."""
+def _sums(library: Library, number: int, seed: int, part: str, strengths: np.ndarray, square: bool, wide: bool) -> tuple[np.ndarray, np.ndarray | None]:
+    """For several regressions at once: how much every strength would have to change in one world. And how the readings go together."""
     world, _ = library.draw(part, number, seed)
     table = library.everything(world) if wide else world.table
-    strengths = np.zeros(len(table)) + strengths
-    asks, together = np.zeros(len(table)), np.zeros((len(table), len(table))) if square else None
+    asks, together = np.zeros(strengths.shape), np.zeros((len(table), len(table))) if square else None
     for c, on in enumerate(world.traded):
         x = table[:, c]
-        width = strengths.astype(np.float32) @ x
-        level = usual_size(world, c, width, slice(None))
-        asks += x[:, on] @ pull(world.move[c] * np.exp(-width - level))[on].astype(np.float32)
+        for row, width in zip(asks, strengths.astype(np.float32) @ x, strict=True):
+            level = usual_size(world, c, width, slice(None))
+            row += x[:, on] @ pull(world.move[c] * np.exp(-width - level))[on].astype(np.float32)
         if square:
             together += x[:, on] @ x[:, on].T
     return asks, together
 
 
-def regression(workers: Workers, worlds: int, seed: int, wide: bool = False) -> np.ndarray:
-    strengths, inverse = 0.0, None
+def regressions(workers: Workers, worlds: int, seed: int, sets: Sequence[np.ndarray], wide: bool) -> np.ndarray:
+    """[sets, readings]: one regression for each set of readings, with zeros for what it does not read."""
+    strengths, inverse = np.zeros((len(sets), len(NAMES) + len(sources.NAMES) * wide)), []
     for turn in range(6):
         sums = workers.all(_sums, [(i, seed, "lessons", strengths, turn == 0, wide) for i in range(worlds)])
         if turn == 0:
             together = sum(s for _, s in sums)
-            doubt = _WIDE_DOUBT * np.diag(together) if wide else np.full(len(together), _DOUBT * np.trace(together) / len(together))
-            inverse = np.linalg.inv(together + np.diag(doubt))
-        strengths = strengths + inverse @ sum(a for a, _ in sums)
+            for some in sets:
+                square = together[np.ix_(some, some)]
+                doubt = _WIDE_DOUBT * np.diag(square) if wide else np.full(len(square), _DOUBT * np.trace(square) / len(square))
+                inverse.append(np.linalg.inv(square + np.diag(doubt)))
+        for row, asks, some, solve in zip(strengths, sum(a for a, _ in sums), sets, inverse, strict=True):
+            row[some] += solve @ asks[some]
     return strengths
 
 
-def explains(library: Library, number: int, seed: int, part: str, wide: bool = False) -> float:
+def regression(workers: Workers, worlds: int, seed: int, wide: bool = False) -> np.ndarray:
+    """The one that reads everything there is, or all laws."""
+    return regressions(workers, worlds, seed, [np.arange(len(NAMES) + len(sources.NAMES) * wide)], wide)[0]
+
+
+def _explained(world: World, table: np.ndarray, strengths: np.ndarray) -> float:
     """What it explains in the months after, counted like `worlds.explained`."""
-    world, _ = library.draw(part, number, seed)
-    strengths, table = (library.wide, library.everything(world)) if wide else (library.house, world.table)
     none, total, later = fit(world, []), 0.0, world.traded[:, world.past :]
     for c, on in enumerate(later):
         width = strengths @ table[:, c].astype(float)
@@ -78,6 +94,12 @@ def explains(library: Library, number: int, seed: int, part: str, wide: bool = F
         y = world.move[c, world.past :][on]
         total += (density(y, width[world.past :][on] + level) - density(y, none[-1])).sum()
     return float(total / later.sum() * 1000)
+
+
+def explains(library: Library, number: int, seed: int, part: str) -> float:
+    """What the house model explains in one world."""
+    world, _ = library.draw(part, number, seed)
+    return _explained(world, world.table, library.house)
 
 
 def _hours(world: World, some: slice) -> tuple[np.ndarray, np.ndarray]:
@@ -117,27 +139,43 @@ def own(library: Library, count: int, seed: int, part: str) -> list[float]:
     return explains
 
 
-def _both(library: Library, number: int, seed: int, part: str) -> tuple[int, float, float]:
-    return library.draw(part, number, seed)[0].moment, *(explains(library, number, seed, part, wide) for wide in (False, True))
+def _each(library: Library, number: int, seed: int, part: str, strengths: np.ndarray) -> tuple[float, ...]:
+    world, _ = library.draw(part, number, seed)
+    table = library.everything(world)
+    return world.moment, *(_explained(world, table, row) for row in strengths)
 
 
-def compare(workers: Workers, part: str, count: int, seed: int) -> dict[str, float]:
-    """What the two regressions explain in the same worlds. The errors count pieces of two months, as coins move together."""
-    moment, house, wide = np.array(workers.all(_both, [(i, seed, part) for i in range(count)])).T
-    by = lambda x: np.bincount(np.unique(moment, return_inverse=True)[1], x) / np.unique(moment, return_counts=True)[1]  # noqa: E731
-    error = lambda x: float(by(x).std(ddof=1) / len(by(x)) ** 0.5)  # noqa: E731
-    return {"house": house.mean(), "house_error": error(house), "wide": wide.mean(), "wide_error": error(wide), "more": (wide - house).mean(),
-            "more_error": error(wide - house), "better": int((by(wide - house) > 0).sum()), "moments": len(by(house)), "worlds_better": float(np.mean(wide > house))}
+def compare(workers: Workers, part: str, count: int, seed: int, strengths: dict[str, np.ndarray], base: dict[str, str]) -> dict[str, dict]:
+    """What several regressions explain in the same worlds, and how much more than the one that `base` names for each. The errors
+    count pieces of two months, as coins move together."""
+    moment, *rows = np.array(workers.all(_each, [(i, seed, part, np.array(list(strengths.values()))) for i in range(count)])).T
+    _, piece, size = np.unique(moment, return_inverse=True, return_counts=True)
+    by, value = lambda x: np.bincount(piece, x) / size, dict(zip(strengths, rows, strict=True))
+    error = lambda x: float(by(x).std(ddof=1) / len(size) ** 0.5)  # noqa: E731
+    more = {name: value[name] - value[other] for name, other in base.items()}
+    return {name: {"explains": float(x.mean()), "error": error(x), **({
+        "more": float(more[name].mean()), "more_error": error(more[name]), "better": int((by(more[name]) > 0).sum()), "pieces": len(size),
+        "worlds": float(np.mean(more[name] > 0))} if name in more else {})} for name, x in value.items()}
 
 
 def main() -> None:
+    laws, every = np.arange(len(NAMES)), np.arange(len(NAMES) + len(sources.NAMES))
+    places = {kind: every[len(NAMES) :][sources.part(kind)] for kind in sources.KINDS}
+    sets = {"wide": every, "laws": laws, **{f"with {kind}": np.append(laws, some) for kind, some in places.items()},
+            **{f"without {kind}": np.setdiff1d(every, some) for kind, some in places.items()}}
     with Workers(3) as workers:
         prepare(workers)
+        fitted = dict(zip(sets, regressions(workers, 640, 0, list(sets.values()), wide=True), strict=True))
         if not WIDE.exists():
-            np.save(WIDE, regression(workers, 640, 0, wide=True))
-        r = compare(workers, "gate", 160, 4)
-    print(f"gate: house model {r['house']:.1f} ± {r['house_error']:.1f} nats per 1,000 hours, wide regression {r['wide']:.1f} ± {r['wide_error']:.1f}: "
-          f"{r['more']:+.1f} ± {r['more_error']:.1f}, better in {r['better']} of {r['moments']} pieces of two months and in {r['worlds_better']:.0%} of the worlds")
+            np.save(WIDE, fitted["wide"])
+        both = {"house": np.append(np.load(HOUSE), np.zeros(len(sources.NAMES))), "wide": np.load(WIDE)}
+        base = {"wide": "house", **{name: "wide" if name.startswith("without") else "laws" for name in sets if name.startswith("with")}}
+        found = {"gate": compare(workers, "gate", 160, 4, fitted | both, base), "exam": compare(workers, "exam", 80, 4, both, {"wide": "house"})}
+    TARGET.write_text(json.dumps(plain(found), separators=(",", ":")) + "\n")
+    for part, rows in found.items():
+        for name, row in rows.items():
+            more = f", {row['more']:+.1f} ± {row['more_error']:.1f}, better in {row['better']} of {row['pieces']} pieces of two months" if "more" in row else ""
+            print(f"{part}: {name:26} {row['explains']:5.1f} ± {row['error']:.1f} nats per 1,000 hours{more}")
 
 
 if __name__ == "__main__":

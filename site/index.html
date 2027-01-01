@@ -421,6 +421,35 @@
         </div>
       </section>
 
+      <section class="again" id="researcher" aria-labelledby="researcher-title">
+        <div class="wrap">
+          <header class="split">
+            <h2 id="researcher-title">On 540 real coins, a regression wins</h2>
+            <p class="lead">
+              In a second experiment the model does research. It reads what is known about a coin and names what else moves it, and
+              later months pay it. It learned to say none when nothing is there. A regression still explains more.
+            </p>
+          </header>
+          <div class="ways">
+            <article>
+              <h3>Coins that it never saw</h3>
+              {{researcher.new}}
+            </article>
+            <article>
+              <h3>Month by month, and what is to come</h3>
+              {{researcher.months}}
+            </article>
+          </div>
+          <p class="quiet">
+            How much is explained of the size of moves, not of their direction. The one that reads more was better in
+            {{researcher.before}} months before 2027. Its forecasts for {{researcher.coins}} coins have been public since January 1, 2027, and only
+            hours after that day count. <a href="{{files}}/docs/forward.md">How they will be judged</a>, and
+            <a href="{{files}}/docs/researcher.md">how the experiment works</a>.
+          </p>
+          <p class="actions"><a class="button" href="replay/research.html">Open the results</a></p>
+        </div>
+      </section>
+
       <section class="reasons" aria-labelledby="reasons-title">
         <div class="wrap">
           <div class="reasons-head">
@@ -517,6 +546,7 @@ uv run reflexive run gpu</code></pre>
         </p>
         <nav aria-label="Footer">
           <a href="replay/">Replay</a>
+          <a href="replay/research.html">Real market</a>
           <a href="notes/">Design notes</a>
           <a href="{{code}}">Code</a>
         </nav>

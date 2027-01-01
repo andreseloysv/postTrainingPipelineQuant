@@ -1,6 +1,7 @@
 """The researcher: worlds from invented prices, what laws pay there, the notes, and a whole small run. Runs without a network."""
 
 import io
+import json
 import re
 import zipfile
 from dataclasses import replace
@@ -292,6 +293,9 @@ class Here(research.Workers):
     def __init__(self, library):
         self.library = library
 
+    def __exit__(self, *_):
+        pass
+
     def all(self, make, jobs, **settings):
         return [make(self.library, *job, **settings) for job in jobs]
 
@@ -372,3 +376,34 @@ def test_a_forecast_knows_nothing_of_the_months_that_it_is_judged_on(paid, lesso
     empty = {name: says | {"fixed list": {"no law": says["no law"]}} for name, says in then.items()}
     assert judged("2026-08-01", empty)["2026-09"]["who"]["fixed list"]["explains"] == 0
     assert found["2026-09"]["who"]["house model"]["explains"] > 3
+
+
+def test_the_frozen_file_is_judged_as_it_was_written(paid, lessons, tmp_path, monkeypatch, capsys):
+    """Written when a month was over and read again after the next one, it says what the forecasts said, but for rounding."""
+    then, later = until(paid, hour("2026-08-01") - 1, 4), until(paid, hour("2026-12-01") - 1, 4)
+    chosen = [("old coins", 7)]
+    for name, value in {
+        "FROZEN": tmp_path / "frozen.json", "RESULTS": tmp_path / "forward.json", "PART": "from 2026-08", "FIRST": "2026-08-02", "REHEARSAL": "2026-07",
+        "BEFORE": ["2026-05"], "Library": lambda months: then, "Workers": lambda count, months: Here(later if "2026-08" in months else then),
+        "_books": lambda months, kept=None: (kept or chosen, {month: {"five books": 1.5} for month in months}),
+    }.items():
+        monkeypatch.setattr(forward, name, value)
+    ways = {"first line": lambda steps, scores=rivals.first_line(lessons, 3.0): rivals.choose(steps, scores(steps))}
+    (tmp_path / "adapters.safetensors").write_bytes(b"weights")
+    forward.freeze(ways, {"model": tmp_path})
+    with pytest.raises(ValueError, match="not to be changed"):
+        forward.freeze(ways, {})
+    frozen = json.loads((tmp_path / "frozen.json").read_text())
+    assert len(frozen["wide regression"]) == len(paid.wide) and len(frozen["models"]["model"]["weights"]) == 64
+    assert len(frozen["coins"]) == 4 and frozen["books"]["signal and days held"] == [["old coins", 7]]
+    with pytest.raises(ValueError, match="not for 2026-12"):
+        forward.add(["2026-11", "2026-12"])
+    found = forward.add(["2026-08"])
+    assert list(found["regressions"]) == list(json.loads((tmp_path / "forward.json").read_text())["regressions"]) == ["2026-05", "2026-06", "2026-07", "2026-08"]
+    told = forward.forecast(Here(then), then, "from 2026-08", ways)
+    exact = forward.judge(Here(later), told, "from 2026-08", ["2026-08"], "2026-08-02", paid.house, paid.wide)["2026-08"]
+    for who, says in exact["who"].items():
+        assert found["regressions"]["2026-08"]["who"][who]["explains"] == pytest.approx(says["explains"], abs=0.02)
+    assert found["regressions"]["2026-08"]["hours"] == exact["hours"] == 30 * 24 * 4
+    forward.say(found)
+    assert capsys.readouterr().out.count("2026-08, 4 coins: house model") == 1

@@ -507,6 +507,27 @@ def real_prices(run: Run) -> dict[str, str]:
     }
 
 
+def researcher() -> dict[str, str]:
+    """The second experiment, from the files that its own page draws."""
+    read = lambda name: json.loads((PAGE / "recorded" / f"{name}.json").read_text())  # noqa: E731
+    runs, regressions, later = read("research"), read("regressions"), read("forward")
+    alone = {row["who"]: (row["net"], row["error"]) for row in runs["alone"]["exam"]}
+    one, more = ((regressions["exam"][name]["explains"], regressions["exam"][name]["error"]) for name in ("house", "wide"))
+    assert abs(alone["house model"][0] - one[0]) < 0.05  # the same regression on the same coins, measured twice
+    rows = [("The model, three runs", alone["learner"]), ("A fixed list, which reads nothing", alone["fixed list"]), ("One regression for all coins", one), ("One that reads more", more)]
+    months = {month: [row["who"][name]["explains"] for name in ("house model", "wide regression")] for month, row in later["regressions"].items()}
+    before = [pair for month, pair in months.items() if month < later["first"]]
+    last = date.fromisoformat(f"{max(months)}-01")
+    shown = [[f"{date.fromisoformat(f'{month}-01'):%B %Y}", *(f"{x:.1f}" for x in months[month])] for month in sorted(months)[-3:]]
+    shown += [[f"From {last + timedelta(days=31):%B %Y}", "to come", "to come"]]
+    return {
+        "researcher.new": table(["In nats per 1,000 hours", "Explained"], [[who, f"{value:.1f} ± {error:.1f}"] for who, (value, error) in rows]),
+        "researcher.months": table(["Month", "One regression", "One that reads more"], shown),
+        "researcher.before": f"{sum(b > a for a, b in before)} of {len(before)}",
+        "researcher.coins": str(later["coins"]),
+    }
+
+
 def excerpt(run: Run, first: int, last: int) -> list[dict]:
     """The events of a few steps, after everything that must be known before them."""
     before = [e for e in run.events if e["step"] < first]
@@ -637,6 +658,7 @@ def build(folder: Path) -> None:
         **last_lines(shown),
         **gate(shown),
         **real_prices(real),
+        **researcher(),
     }
     (folder / "index.html").write_text(fill("index.html", values))
     (folder / "notes").mkdir()

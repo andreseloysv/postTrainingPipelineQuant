@@ -5,7 +5,8 @@ studies only what is still traded studies the winners. In 2026 the exchange bega
 same way. They are markets of another kind and go into a folder of their own. So do the coins that are too young for research, or
 did not live that long. Downloads once, one file per market, then works offline.
 
-What is stored never changes. Later months are added one by one, each in its own folder, for whoever asks for them.
+The archive of the exchange grows every month. This one ends in November 2026, so that whoever downloads it gets the same numbers.
+Later months are added one by one, each in its own folder, for whoever asks for them.
 """
 
 from __future__ import annotations
@@ -31,7 +32,8 @@ import numpy as np
 
 COINS, SHARES, YOUNG = Path("data/archive"), Path("data/others"), Path("data/young")
 FUNDING, MONTHS = Path("data/funding"), Path("data/months")
-KINDS = Path("data/kinds.json")
+LAST = "2026-11"  # the last month of the archive
+KINDS = Path(__file__).with_name("kinds.json")
 _OTHER_KIND = ("XAU XAG XPD XPT TSLA AMZN COIN CRCL HOOD INTC MSTR PLTR COPPER EWJ EWY GOOGL META NVDA PAYP AAPL AVGO BABA BZ CL MSFT MU "
                "NATGAS QQQ SNDK SPY TSM").split()  # all with eight months or more in November 2026
 _LISTING = ("s3-ap-northeast-1.amazonaws.com", "/data.binance.vision?delimiter=/&prefix=")
@@ -93,11 +95,16 @@ def _list(prefix: str) -> tuple[list[tuple[str, int]], list[str]]:
         marker = page.findtext(f"{_TAG}NextMarker") or files[-1][0]
 
 
+def _monthly(prefix: str) -> list[tuple[str, int]]:
+    """The files of one market up to the last month of the archive, such as BTCUSDT-1h-2026-11.zip."""
+    return sorted(file for file in _list(prefix)[0] if file[0].endswith(".zip") and file[0][-11:-4] <= LAST)
+
+
 def contents(pool: ThreadPoolExecutor) -> dict[str, list[tuple[str, int]]]:
     """The monthly files of every coin. Names with other than plain letters and digits are jokes and left out."""
     names = [folder.split("/")[-2] for folder in _list(_PREFIX)[1]]
     names = [name for name in names if re.fullmatch(r"[A-Z0-9]+USDT", name)]
-    found = pool.map(lambda name: sorted(file for file in _list(f"{_PREFIX}{name}/1h/")[0] if file[0].endswith(".zip")), names)
+    found = pool.map(lambda name: _monthly(f"{_PREFIX}{name}/1h/"), names)
     return {name: files for name, files in zip(names, found, strict=True) if files}
 
 
@@ -151,7 +158,7 @@ def stored(folder: Path) -> list[str]:
 
 
 def download(folder: Path, months: int = 0, only: Iterable[str] = (), say: Callable[[str], None] = print) -> None:
-    """The markets in `only`, or every coin with at least this many monthly files. Goes on where it was stopped; the running month is not in the archive."""
+    """The markets in `only`, or every coin with at least this many monthly files. Goes on where it was stopped."""
     folder.mkdir(parents=True, exist_ok=True)
     began = time.time()
     with ThreadPoolExecutor(16) as pool:
@@ -171,16 +178,14 @@ def download(folder: Path, months: int = 0, only: Iterable[str] = (), say: Calla
 
 
 def kinds() -> dict[str, str]:
-    """What the markets of today are futures on, from the exchange's public list. It does not answer in every country: then the
-    list of the last time counts."""
+    """What the markets that are no coins are futures on. The list of January 1, 2027 comes with this code, as the exchange does not
+    answer in every country. Where it answers, what it lists today counts as well."""
+    known = {name: kind for kind, names in json.loads(KINDS.read_text()).items() for name in names}
     try:
         page = json.loads(_get(*_EXCHANGE))
-        KINDS.parent.mkdir(parents=True, exist_ok=True)
-        KINDS.write_text(json.dumps({market["symbol"]: market["underlyingType"] for market in page["symbols"]}))
     except (OSError, ValueError):
-        if not KINDS.exists():
-            raise
-    return json.loads(KINDS.read_text())
+        return known
+    return known | {market["symbol"]: market["underlyingType"] for market in page["symbols"]}
 
 
 def download_young(say: Callable[[str], None] = print) -> None:
@@ -196,9 +201,9 @@ def download_funding(say: Callable[[str], None] = print) -> None:
     FUNDING.mkdir(parents=True, exist_ok=True)
     names = [name for folder in (COINS, YOUNG) for name in stored(folder) if not (FUNDING / f"{name}.npz").exists()]
     with ThreadPoolExecutor(16) as pool:
-        lists = pool.map(lambda name: sorted(key for key, _ in _list(f"{_FUNDING}{name}/")[0] if key.endswith(".zip")), names)
+        lists = pool.map(lambda name: _monthly(f"{_FUNDING}{name}/"), names)
         for name, files in zip(names, lists, strict=True):
-            paid = [read_rates(body) for body in pool.map(lambda key: _get(_FILES, f"/{key}"), files)]
+            paid = [read_rates(body) for body in pool.map(lambda file: _get(_FILES, f"/{file[0]}"), files)]
             paid = np.concatenate([np.zeros((0, 2)), *paid])
             half = FUNDING / f"{name}.part.npz"
             np.savez_compressed(half, hour=paid[:, 0].astype(int), rate=paid[:, 1])
@@ -268,7 +273,7 @@ def rates(name: str, months: Iterable[str] = ()) -> tuple[np.ndarray, np.ndarray
     with np.load(file) as saved:
         hour = np.concatenate([saved["hour"], *(paid[:, 0] for paid in later)]).astype(int)
         rate = np.concatenate([saved["rate"], *(paid[:, 1] for paid in later)])
-    hour, once = np.unique(hour, return_index=True)  # the first of these months may be stored twice: its file came before that of the prices
+    hour, once = np.unique(hour, return_index=True)  # nothing counts twice, even if a month is stored twice
     return hour, rate[once]
 
 

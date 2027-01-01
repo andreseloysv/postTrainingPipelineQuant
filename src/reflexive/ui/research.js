@@ -1,6 +1,7 @@
-// The results of the researcher: one file of numbers, drawn flat. Made by `python -m reflexive.research.report`.
+// The results of the researcher, drawn flat from three files of numbers: `python -m reflexive.research.report` makes the one with
+// the runs, `reflexive.research.pooled` the one with the regressions and `reflexive.research.forward` the one with the months.
 
-import { Chart, LineChart, legend, ticks } from "./charts.js";
+import { BarChart, Chart, LineChart, legend, ticks } from "./charts.js";
 import { h, lines, mean, percent, plain, signed, svg, table } from "./dom.js";
 
 const WHO = {
@@ -13,6 +14,11 @@ const WHO = {
   hindsight: ["hindsight", "var(--dim)"],
   "house model": ["one regression for all coins", "var(--dim)"],
   "own regression": ["a regression of their own", "var(--ink)"],
+  "wide regression": ["one that reads more", "var(--ink)"],
+  memory: ["averages that fade", "var(--ink)"],
+  "hours of the week": ["hours of the week", "var(--ink)"],
+  news: ["days of big news", "var(--ink)"],
+  funding: ["funding rates", "var(--ink)"],
 };
 const name = (who) => WHO[who][0];
 const error = (value, spread) => `${signed(value)} ± ${plain(spread)}`;
@@ -26,7 +32,7 @@ class Ranges extends Chart {
 
   draw() {
     const { width, rows, from } = this;
-    const [start, end] = [Math.min(170, width * 0.42), width - 64];
+    const [start, end] = [Math.min(170, Math.max(158, width * 0.42)), width - 64];
     const ends = rows.flatMap(({ value, spread = 0 }) => [value - spread, value + spread]);
     const [low, high] = [Math.min(from, ...ends), Math.max(...ends)];
     const sx = (v) => start + ((v - low) / (high - low || 1)) * (end - start);
@@ -117,24 +123,28 @@ function question({ questions }) {
     h("div", { class: "two reading" }, notes, h("div", null, h("h3", null, "Its likeliest answers, and the best one in hindsight"), answers)));
 }
 
-function gate({ runs, references }) {
-  const colors = ["var(--learning)", "var(--accent)", "var(--ink)"];
+function gate({ runs, references, by_lot: byLot }) {
+  const line = (name, color, { scores }) => ({ name, color, named: false, points: scores.map(([step, score]) => [step, score]) });
   const last = runs[0].scores.at(-1)[0];
   const flat = (key) => [[0, references[key]], [last, references[key]]];
   const chart = new LineChart({ height: 300, names: 150, label: "Score at the gate by training step", format: (v) => plain(v, 2) });
   chart.update({
-    series: runs.map(({ seed, scores }, k) => ({ name: `run ${seed}`, color: colors[k % 3], points: scores.map(([step, score]) => [step, score]) })),
+    series: [...runs.map((run) => line(`run ${run.seed}`, "var(--learning)", run)), ...byLot.map((run) => line("lines by lot", "var(--search)", run))],
     references: [["first line", "clearest in the notes"], ["fixed list", "fixed list"], ["full search", "all laws tried"]].map(([who, says]) => ({ name: says, points: flat(who) })),
   });
   const gates = runs.flatMap((run) => run.gates);
+  const found = (some) => percent(mean(some.map(({ scores }) => scores.at(-1)[2])));
+  const pays = (some) => plain(mean(some.map(({ exam }) => exam)), 1);
+  const every = [...runs.map((run) => [`run ${run.seed}`, run]), ...byLot.map((run) => ["lines by lot", run])];
   return section("gate", "The gate",
     "Every 80 steps the model answers the same questions about coins and months that no lesson has shown. 1 would be the best law every time. To pass it has to beat the better one of two simple rules.",
-    chart.node,
+    h("div", null, legend([`the clearest law in the first line, ${runs.length} runs`, "line", "var(--learning)"], ...byLot.slice(0, 1).map(() => ["the lines in an order by lot, one run", "line", "var(--search)"])), chart.node),
     h("p", { class: "quiet" }, `${gates.filter(({ passed }) => passed).length} of ${gates.length} looks ended in a promotion. What it earns more than the rule is small, and the gate wants to be sure. Without a promotion the last state took the exam.`),
+    byLot.length > 0 && h("p", { class: "quiet" }, `The notes put the line with the clearest law first, and the model had learned to take it. So one more run got its lines in an order by lot, and had to read the digits. At the end it finds ${found(byLot)} of the hidden laws instead of ${found(runs)}. In the exam below its laws pay as much, ${pays(byLot)} and ${pays(runs)}.`),
     numbers(["Run", "Step", "Score", "Hidden laws found", "Silent on shuffled prices", "Gate"],
-      runs.flatMap(({ seed, scores, gates }) => scores.slice(1).map(([step, score, hidden, silent]) => {
+      every.flatMap(([says, { scores, gates }]) => scores.slice(1).map(([step, score, hidden, silent]) => {
         const { passed, checks } = gates.find((g) => g.step === step);
-        return [`run ${seed}`, String(step), signed(score, 3), percent(hidden), percent(silent), passed ? "promoted" : `refused: ${checks.filter((c) => !c.passed).map((c) => c.name).join(", ")}`];
+        return [says, String(step), signed(score, 3), percent(hidden), percent(silent), passed ? "promoted" : `refused: ${checks.filter((c) => !c.passed).map((c) => c.name).join(", ")}`];
       })), "Show every gate"));
 }
 
@@ -175,6 +185,26 @@ function house({ alone }) {
     numbers(["", "Laws", "Explain", "Net", "After it: laws", "add", "net"], Object.keys(markets).flatMap((part) => alone[part].map((r) => row(part, r))), "Show all markets and methods, with the regression and without it"));
 }
 
+/** The same regression with more to read. It came after the runs, which start from the smaller one. */
+function reads({ gate: chosen, exam: judged }, { alone }) {
+  const model = alone.exam.find(({ who }) => who === "learner");
+  const row = (who, { explains, error: spread }) => ({ who, value: explains, spread });
+  const coins = [{ who: "learner", value: model.net, spread: model.error, runs: model.runs }, row("house model", judged.house), row("wide regression", judged.wide)];
+  const kinds = ["memory", "hours of the week", "news", "funding"];
+  const adds = (kind) => chosen[`with ${kind}`];
+  const both = ({ more, more_error: spread, better, pieces }) => [`${signed(more, 1)} ± ${plain(spread, 1)}`, `${better} of ${pieces}`];
+  return section("reads", "A regression that reads more",
+    `After the runs we let the regression read more than laws. On coins that it never saw it now explains ${plain(judged.wide.explains, 0)} instead of ${plain(judged.house.explains, 0)}, and it was better in all ${judged.wide.pieces} pieces of two months.`,
+    h("div", { class: "two" },
+      h("div", null, h("h3", null, "What is explained of a new coin"), new Gains({ digits: 1, rows: coins, label: "What the model and the two regressions explain of a coin that they never saw" }).node),
+      h("div", null, h("h3", null, "What each kind of reading adds to the laws"), new Gains({ digits: 1, rows: kinds.map((who) => ({ who, value: adds(who).more, spread: adds(who).more_error })), label: "How much more a regression explains that reads one kind more" }).node)),
+    h("p", { class: "quiet" }, "Most of it is memory. A law is an average over a fixed span, so it forgets an hour all at once. An average that fades does not."),
+    numbers(["What the regression reads, on the coins of the gate", "Explains", "More than the laws alone", "better in", "Left out of everything", "better in"], [
+      ["the 209 laws", plain(chosen.laws.explains, 1), "", "", "", ""],
+      ...kinds.map((kind) => [`the laws and ${name(kind)}`, plain(adds(kind).explains, 1), ...both(adds(kind)), ...both(chosen[`without ${kind}`])]),
+      ["everything", plain(chosen.wide.explains, 1), ...both(chosen.wide), "", ""]], "Show what each kind is worth"));
+}
+
 function hidden({ hidden: kinds, earned, strengths, silent }) {
   const shown = ["learner", "small reader", "first line", "full search"];
   // Of what the best law pays when a strong one is hidden. For a clock there is no span to choose, and everybody finds it
@@ -197,28 +227,75 @@ function hidden({ hidden: kinds, earned, strengths, silent }) {
         new Shares({ label: "How often a method names no law on shuffled prices", rows: ["learner", "small reader", "first line", "fixed list", "full search"].map((who) => ({ who, value: mean(silent[who]), runs: silent[who] })) }).node)));
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const FILES = "https://github.com/andreseloysv/postTrainingPipelineQuant/blob/main";
+
+/** Month by month up to the last one that the frozen file speaks of. What has not happened yet stays empty. */
+function forward({ first, coins, regressions, books }) {
+  const from = Number(first.slice(0, 4));
+  const months = Array.from({ length: (from - 2024) * 12 + 4 }, (_, k) => `${2024 + Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, "0")}`);
+  const says = (k) => `${MONTHS[k % 12]} ${2024 + Math.floor(k / 12)}`;
+  const points = (who) => months.flatMap((month, k) => (regressions[month] ? [[k, regressions[month].who[who].explains]] : []));
+  const [one, more] = [points("house model"), points("wide regression")];
+  const before = one.filter(([k]) => months[k] < first).map(([k, value], at) => more[at][1] - value);
+  const won = before.filter((v) => v > 0).length;
+  const short = { "house model": "one regression", "wide regression": "one that reads more" };
+  const chart = new LineChart({ height: 260, names: 140, numbers: false, stepped: false, label: "What both regressions explain, month by month", format: (v) => plain(v, 0), says, across: (k) => (chart.width < 520 && k % 20 ? "" : says(k).replace(/^(...)\S*/, "$1")) });
+  const now = months.findIndex((month) => month >= first.slice(0, 7)) - 0.5;
+  chart.update({ range: [0, months.length - 1], hidden: now, flags: [{ x: now, name: "to come" }], cover: [0],
+    series: [{ name: short["house model"], color: "var(--dim)", points: one }, { name: short["wide regression"], color: "var(--ink)", points: more }] });
+  const earned = months.map((month) => books[month]?.["five books"]);
+  const known = earned.filter((v) => v !== undefined);
+  const spread = [Math.min(0, ...known), Math.max(0, ...known)];
+  const bars = new BarChart({ height: 220, label: "What five books of coins against coins earned in every month, in percent", format: (v) => signed(v, 0) });
+  bars.update({ range: spread.map((v) => v * 1.06), bars: months.map((month, k) => ({ value: earned[k], name: k % 12 ? "" : month.slice(0, 4), says: [says(k), books[month] ? `five books ${signed(earned[k], 1)}%` : "not over yet", books[month] && `bitcoin ${signed(books[month].bitcoin, 1)}%`] })) });
+  const past = earned.filter((v, k) => v !== undefined && months[k] < first);
+  const cell = (month, who) => (regressions[month]?.who[who] ? plain(regressions[month].who[who].explains, 1) : "");
+  const everybody = months.filter((month) => regressions[month]?.who.model); // from the month before the file on
+  const rehearsal = regressions[everybody[0]].who;
+  const names = { model: "the model", "model, lines by lot": "the model, lines by lot", ...short };
+  const ranked = Object.keys(rehearsal).sort((a, b) => rehearsal[b].explains - rehearsal[a].explains);
+  return section("forward", "Forecasts for 2027",
+    `Who takes an exam on the past may know how the story went on. So the forecasts for ${coins} coins have been public since January 1, 2027, and only hours after that day count. The empty months are theirs.`,
+    h("div", null, h("h3", null, "What is explained of the size of moves, in nats per 1,000 hours"), chart.node),
+    h("p", { class: "quiet" }, `The one that reads more was better in ${won === before.length ? "all" : `${won} of the`} ${before.length} months before, by ${plain(mean(before), 0)} on average. In the last one the laws that the model names explained ${plain(rehearsal.model.explains, 0)}, one regression ${plain(rehearsal["house model"].explains, 0)} and the one that reads more ${plain(rehearsal["wide regression"].explains, 0)}.`),
+    h("div", null, h("h3", null, "Five books that buy some coins and sell others, percent a month"), bars.node),
+    h("p", { class: "quiet" }, `Chosen on 2021 to 2023, and simulated with costs and funding. A month brought ${signed(mean(past), 1)}% on average, and ${past.filter((v) => v < 0).length} of ${past.length} months lost. The last one before the file lost ${plain(-past.at(-1), 1)}%. No order was sent.`),
+    h("p", { class: "links" }, h("a", { href: `${FILES}/docs/forward.md` }, "How they will be judged"), h("a", { href: "recorded/frozen.json" }, "The frozen file")),
+    numbers(["", "One regression", "One that reads more", "Five books", "All 60 books", "Bitcoin"], months.flatMap((month, k) => (regressions[month]
+      ? [[says(k), cell(month, "house model"), cell(month, "wide regression"), ...["five books", "all 60 books", "bitcoin"].map((who) => (books[month] ? `${signed(books[month][who], 1)}%` : ""))]] : [])), "Show every month"),
+    numbers(["", ...everybody.map((month) => says(months.indexOf(month)))], ranked.map((who) => [names[who] ?? name(who),
+      ...everybody.map((month) => `${cell(month, who)} ± ${plain(regressions[month].who[who].error, 1)}`)]), "Show all forecasts, with the ones of the model"));
+}
+
 function limits({ moments }) {
   return h("section", { id: "limits", "aria-labelledby": "limits-title" }, h("h2", { id: "limits-title" }, "What this does not show"),
     h("ul", { class: "limits" }, [
       "It earns no money. The model learns how large moves will be, not where they go.",
       "It is not the better tool. An ordinary regression explains more, on coins and on shares.",
-      "It sees that there is something, but not where: it takes the first line of the notes, where the clearest one stands. In another order it names the wrong one.",
+      "It learns the short way: in three runs it took the first line of the notes, where the clearest law stands. In another order it named the wrong one. The run with the lines by lot reads the digits, and it is no better for it.",
       "It names laws from a list and invents none. The hidden laws come from the same list.",
       `Coins move together, so the exam has ${moments} observations that are really apart, and the shares have one.`,
     ].map((text) => h("li", null, text))));
 }
 
+async function read(file, maker) {
+  const answer = await fetch(`recorded/${file}.json`);
+  if (!answer.ok) throw new Error(`There are no results yet. Run ${maker}.`);
+  return answer.json();
+}
+
 async function open() {
   const notice = document.getElementById("notice");
   try {
-    const answer = await fetch("recorded/research.json");
-    if (!answer.ok) throw new Error("There are no results yet. Run `reflexive research`, then `python -m reflexive.research.report`.");
-    const data = await answer.json();
+    const [data, compared, later] = await Promise.all([
+      read("research", "`reflexive research`, then `python -m reflexive.research.report`"),
+      read("regressions", "`python -m reflexive.research.pooled`"), read("forward", "`python -m reflexive.research.forward`")]);
     const { runs, laws } = data;
     notice.replaceWith(
       h("div", { class: "opening" }, h("h1", null, "A model that learns to research"),
         h("p", null, `It reads what is known about a real market and names the next law, one of ${laws}. Later months decide what the law is worth. ${["One run", "Two runs", "Three runs"][runs.length - 1] ?? `${runs.length} runs`} of a language model with 0.6 billion numbers, on a laptop.`)),
-      question(data), gate(data), exam(data), house(data), hidden(data), limits(data));
+      question(data), gate(data), exam(data), house(data), reads(compared, data), hidden(data), forward(later), limits(data));
   } catch (reason) {
     notice.textContent = reason.message;
     notice.classList.add("error");

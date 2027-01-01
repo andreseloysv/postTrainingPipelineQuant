@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 
 import numpy as np
@@ -19,15 +20,15 @@ from reflexive.store import Store, plain
 TARGET = Path(__file__).parents[1] / "ui" / "recorded" / "research.json"
 
 
-def results(store: Store, runs: list[int], folder: Path) -> dict:
+def results(store: Store, runs: list[int], folder: Path, by_lot: Sequence[int] = ()) -> dict:
     """All runs have answered the same questions. A number with an error is a mean over the runs for every question first, and
-    then over pieces of two months: coins move together, and so do several runs on the same coins."""
+    then over pieces of two months: coins move together, and so do several runs on the same coins. Of the runs that learned with
+    the lines of the notes in an order by lot only the course is told: they are another experiment."""
     events = {run: store.events(run) for run in runs}
     exams = {run: {(e["part"], e["who"]): e for e in some if e["type"] == "exam"} for run, some in events.items()}
     alone = {run: {(e["part"], e["who"]): e for e in some if e["type"] == "programme"} for run, some in events.items()}
     who = list(dict.fromkeys(name for _, name in exams[runs[0]]))
-    started = {run: next(e for e in some if e["type"] == "started") for run, some in events.items()}
-    worlds = started[runs[0]]["settings"]["exam_worlds"]
+    worlds = next(e for e in events[runs[0]] if e["type"] == "started")["settings"]["exam_worlds"]
     with Workers() as workers:
         real = workers.steps(real_steps, [(i, 1, "exam") for i in range(worlds)])
         after = workers.steps(real_steps, [(i, 5, "exam", False, True) for i in range(worlds // 2)])
@@ -46,7 +47,7 @@ def results(store: Store, runs: list[int], folder: Path) -> dict:
     saved = {run: np.load(folder / "research" / f"run-{run}" / "exam.npz") for run in runs}
     return {
         "laws": len(NAMES), "price": PRICE, "who": who, "strengths": STRENGTHS, "moments": len({s.moment for s in real}),
-        "runs": [_course(run, started[run], events[run]) for run in runs],
+        "runs": [_course(run, events[run]) for run in runs], "by_lot": [_course(run, store.events(run)) for run in by_lot],
         "references": {e["name"]: e["score"] for e in events[runs[0]] if e["type"] == "report" and e["name"] not in ("start", "learner")},
         "real": [_real(name, [exams[run]["real", name] for run in runs], [exams[run]["real", "learner"] for run in runs]) for name in who],
         "hidden": {kind: {name: [[exams[run][f"{kind} {s}", name]["hidden"] if s else _for_nothing(exams[run][f"{kind} {s}", name], hidden[kind]) for run in runs]
@@ -63,10 +64,11 @@ def results(store: Store, runs: list[int], folder: Path) -> dict:
     }
 
 
-def _course(run: int, started: dict, events: list[dict]) -> dict:
+def _course(run: int, events: list[dict]) -> dict:
+    started = next(e for e in events if e["type"] == "started")
     return {
         "run": run, "seed": started["settings"]["seed"], "learner": started["learner"], "lessons": started["lessons"],
-        "minutes": events[-1]["seconds"] / 60,
+        "minutes": events[-1]["seconds"] / 60, "exam": np.mean(next(e for e in events if e["type"] == "exam" and e["part"] == "real" and e["who"] == "learner")["pays"]),
         "scores": [[e["step"], e["score"], e["hidden"], e["silent"]] for e in events if e["type"] == "report" and e["name"] in ("start", "learner")],
         "loss": [[e["step"], e["loss"]] for e in events if e["type"] == "learned"],
         "gates": [{key: e[key] for key in ("step", "passed", "looks", "checks")} for e in events if e["type"] == "gate"],
@@ -134,12 +136,13 @@ def _question(step: Step, scores: np.ndarray) -> dict:
 
 def main(folder: Path = Path("runs"), target: Path = TARGET, only: list[int] | None = None) -> None:
     store = Store(folder / "research.db")
-    done = only or [run["id"] for run in store.runs() if run["status"] == "finished" and run["config"]["learner"] == "words"][::-1]
+    runs = {run["id"]: run["config"] for run in store.runs()[::-1] if run["status"] == "finished" and run["config"]["learner"] == "words"}
+    done, by_lot = ([run for run in only or runs if runs[run].get("mixed", False) == mixed] for mixed in (False, True))
     if not done:
         raise SystemExit("no run of the language model has finished yet")
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(plain(results(store, done, folder)), separators=(",", ":")))
-    print(f"{target}: runs {done}, {target.stat().st_size / 1e3:.0f} KB")
+    target.write_text(json.dumps(plain(results(store, done, folder, by_lot)), separators=(",", ":")))
+    print(f"{target}: runs {done}, with lines by lot {by_lot}, {target.stat().st_size / 1e3:.0f} KB")
 
 
 if __name__ == "__main__":

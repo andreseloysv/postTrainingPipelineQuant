@@ -1,11 +1,13 @@
 """The website is built from the recordings and the notes."""
 
+import hashlib
 import importlib.util
 import json
 import re
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).parent.parent
@@ -110,6 +112,29 @@ def test_the_maps_of_the_page_show_the_last_exam_of_a_teacher(script, built):
     last = script.Run.all()[script.TAUGHT[0][1]].exams()[-1]
     assert all(exam[key] == last[key] for key in ("step", "taught", "choices")) and len(exam["taught"]) == 625
     assert market["generation"] == last["generation"] and len(market["windows"]["place"]) == len(last["choices"])
+
+
+def test_the_page_says_what_the_researcher_found(script, built):
+    page, notes = (built / "index.html").read_text(), (ROOT / "docs/researcher.md").read_text()
+    values = script.researcher()
+    explained = re.findall(r'<td class="number">([\d.]+ ± [\d.]+)</td>', values["researcher.new"])
+    assert len(explained) == 4 and all(cell in notes for cell in explained)
+    assert all(value in page for value in values.values()) and (built / "replay/research.html").exists()
+
+
+def test_the_forecasts_for_2027_are_the_ones_that_were_frozen():
+    notes, folder = (ROOT / "docs/forward.md").read_text(), ROOT / "src/reflexive/ui/recorded"
+    assert hashlib.sha256((folder / "frozen.json").read_bytes()).hexdigest() in notes
+    later = json.loads((folder / "forward.json").read_text())
+    before = {month: row["who"] for month, row in later["regressions"].items() if month < later["first"]}
+    house, wide = (np.array([row[who]["explains"] for row in before.values()]) for who in ("house model", "wide regression"))
+    rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in notes.splitlines() if line.startswith("|")]
+    for name, x in {"One regression, 209 laws": house, "One that reads more": wide, "What it has more": wide - house}.items():
+        assert [name, *(f"{value:.1f}" for value in (x.mean(), x.std(ddof=1), x.min(), x.max()))] in rows
+    for name, line in {"The five books": "five books", "All 60 books": "all 60 books", "Bitcoin": "bitcoin"}.items():
+        x = np.array([later["books"][month][line] for month in before])
+        cells = (f"{x.mean():+.1f}%", f"{x.std(ddof=1):.1f}", f"{(x < 0).sum()} of {len(x)}", f"{x.min():+.1f}%", f"{x[-1]:+.1f}%")
+        assert [name, *(cell.replace("-", "−") for cell in cells)] in rows
 
 
 def test_the_page_takes_its_other_numbers_from_the_notes():

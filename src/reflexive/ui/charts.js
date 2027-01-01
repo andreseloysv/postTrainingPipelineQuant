@@ -93,7 +93,7 @@ export class Chart {
 }
 
 /**
- * series: [{ name, color, points: [[x, y], ...] }]
+ * series: [{ name, color, points: [[x, y], ...], named }], and `named: false` writes no name beside its end
  * references: [{ name, points }], dashed, for example what was possible at that time. `stepped`: such a
  *   value holds until the next one
  * flags: [{ x, name }], moments with a name, such as a promotion
@@ -176,7 +176,7 @@ export class LineChart extends Chart {
   /** Every line's name beside its end, moved apart where two lines end close together. */
   nameLines(x) {
     const gap = 16;
-    const labels = [...this.series, ...this.references]
+    const labels = [...this.series.filter(({ named = true }) => named), ...this.references]
       .map((line) => ({ name: line.name, strong: this.series.includes(line), y: this.sy(line.points.at(-1)[1]) + 4 }))
       .sort((a, b) => a.y - b.y);
     for (let k = 1; k < labels.length; k++) labels[k].y = Math.max(labels[k].y, labels[k - 1].y + gap);

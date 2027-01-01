@@ -195,14 +195,22 @@ themselves.
 
 In three runs the model learned to say *none* when prices are shuffled (98%), and it tells laws that last from luck better than
 the past itself does. That is not enough: a fixed list does it better, one ordinary regression explains more, and with the lines
-of its notes in another order the model names the wrong one. The gate let it pass once in twelve looks. The experiment is kept as
-a measuring stick.
+of its notes in another order the model names the wrong one. A fourth run got its lines in an order by lot. It reads them, and is no
+better on real coins. The gate let the model pass once in sixteen looks. The experiment is kept as a measuring stick.
 
-[How it works, what went wrong and what it does not show](docs/researcher.md). Two commands run it:
+The best result came from the boring side. On coins that it never saw the ordinary regression explains 56 nats per 1,000 hours of the
+size of their moves. One that also reads the hour of the week, the days of big news and averages that fade explains 74.
+[The results as a page](https://andreseloysv.github.io/postTrainingPipelineQuant/replay/research.html), and
+[how it all works, what went wrong and what it does not show](docs/researcher.md).
+
+**Forecasts for 2027.** An exam on the past leaves the doubt that its maker knew how the story went on. So both regressions, the
+model and five simulated books of coins against coins stand in [one file](src/reflexive/ui/recorded/frozen.json) that was public
+before the first hour that counts. [What is frozen, how it is judged and what to expect](docs/forward.md).
 
 ```bash
-uv run python -m reflexive.market.archive    # the prices, once, about 20 minutes
-uv run reflexive research                    # 40 minutes with the language model
+uv run python -m reflexive.market.archive              # the prices, once, half an hour
+uv run reflexive research                              # 40 minutes with the language model
+uv run python -m reflexive.research.forward 2027-01    # judges the forecasts once January is over and stored
 ```
 
 ## What is real and what is not
@@ -210,8 +218,10 @@ uv run reflexive research                    # 40 minutes with the language mode
 - The model, its training and every number in the recordings come from this code on a laptop.
 - The arena is synthetic, and how fast its market adapts is a setting. Skill there shows that the pipeline works. It is
   no evidence of profit anywhere.
-- On real prices only the fast policy has been trained. It found nothing that is worth trading after costs, and the
+- On real prices only the fast policy has learned to trade. It found nothing that is worth trading after costs, and the
   gate refused every checkpoint. That is the answer a gate should give.
+- The five books of coins against coins are a simulation with assumed costs. They did well from 2024 on and lost 12% in
+  December 2026, the last month before their file. Nothing here is advice.
 - The orders that are "really placed" in the run `fills` are placed in the arena, which hides a cost from the replay. No
   order was ever sent to an exchange.
 - The path to GPUs is tested against a stand-in of the service's client, never against the service itself.
