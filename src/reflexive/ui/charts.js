@@ -2,7 +2,7 @@ import { h, lines, minus, percent, signed, svg, table } from "./dom.js";
 
 const LEFT = 42; // room for the numbers of the axis
 
-function ticks(low, high, count, least = 0) {
+export function ticks(low, high, count, least = 0) {
   const raw = Math.max((high - low) / count, least);
   const base = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((k) => k * base).find((s) => s >= raw);
@@ -25,7 +25,7 @@ function average(points, n) {
  * their size. A subclass draws, sets `stops` (what the pointer and the arrow keys can visit) and says
  * what is there.
  */
-class Chart {
+export class Chart {
   constructor({ height, label, onPick = null }) {
     Object.assign(this, { height, onPick, stops: [], at: -1 });
     this.picture = svg("svg", { role: "img", "aria-label": label, tabindex: 0 });
@@ -99,11 +99,12 @@ class Chart {
  * flags: [{ x, name }], moments with a name, such as a promotion
  * hidden: from this value on, the axis lies in the future
  * cover: values that the scale has to include, so that charts side by side can share one
+ * across: what to write under a place of the lower axis
  */
 export class LineChart extends Chart {
-  constructor({ format = signed, x = "Step", says = (at) => `${x} ${at}`, names = 0, smooth = 1, area = false, stepped = true, numbers = true, onPick, ...rest }) {
+  constructor({ format = signed, x = "Step", says = (at) => `${x} ${at}`, names = 0, smooth = 1, area = false, stepped = true, numbers = true, across = String, onPick, ...rest }) {
     super({ ...rest, onPick: onPick && (({ value }) => onPick(value)) });
-    Object.assign(this, { format, name: x, says, names, smooth, area, stepped });
+    Object.assign(this, { format, name: x, says, names, smooth, area, stepped, across });
     if (!numbers) return;
     this.numbers = h("details", null, h("summary", null, "Show the numbers"), h("div", { class: "scroll" }));
     this.numbers.addEventListener("toggle", () => this.list());
@@ -136,7 +137,7 @@ export class LineChart extends Chart {
 
     const parts = this.scale(low, high, sy, this.format, right);
     const marks = ticks(first, last, Math.min(8, width / 80), 1);
-    if (tall) parts.push(...marks.map((x) => svg("text", { x: sx(x), y: height - 4, "text-anchor": "middle" }, minus(String(x)))));
+    if (tall) parts.push(...marks.map((x) => svg("text", { x: sx(x), y: height - 4, "text-anchor": "middle" }, minus(this.across(x)))));
     if (this.hidden !== null) {
       const from = sx(this.hidden);
       parts.push(svg("rect", { class: "hidden-part", x: from, y: top, width: width - right - from, height: bottom - top }));

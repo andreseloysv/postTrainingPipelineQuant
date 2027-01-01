@@ -1,0 +1,190 @@
+/* Hallmark · v2.0.0 · shape: report with one worked example first · theme: the owner's own (near-black, one amber, Inter) · signature: the notes as the model reads them, beside what every answer earned · states: loading, error, full */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R4 V4 · weakest: V, charts share one frame; the question at the top is the part that nobody else has */
+
+:root {
+  --search: #8fd0b8;
+  --page-width: 1120px;
+}
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 72px;
+}
+.bar {
+  position: sticky;
+  z-index: 4;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-md);
+  height: 56px;
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--hair);
+  background: var(--bg);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: inherit;
+  font-size: var(--lead);
+  font-weight: 500;
+  text-decoration: none;
+}
+.bar nav {
+  display: flex;
+  gap: var(--space-lg);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.bar nav a {
+  padding: var(--space-xs) 0;
+  color: var(--mut);
+  font-size: var(--label);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.bar nav a:hover {
+  color: var(--ink);
+}
+main {
+  display: grid;
+  gap: var(--space-3xl);
+  max-width: var(--page-width);
+  margin: 0 auto;
+  padding: var(--space-2xl) var(--gutter) var(--space-4xl);
+}
+.notice {
+  color: var(--mut);
+  font-size: var(--lead);
+}
+.notice.error {
+  color: var(--stop);
+}
+.opening {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--space-xl);
+}
+h1 {
+  margin: 0;
+  font-size: var(--hero);
+  font-weight: 300;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.opening p,
+main section > p {
+  max-width: 62ch;
+  color: var(--mut);
+  font-size: var(--head);
+  text-wrap: pretty;
+}
+main section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-lg);
+}
+h2 {
+  font-size: var(--title);
+  font-weight: 300;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+h3 {
+  margin-bottom: var(--space-sm);
+  font-size: var(--head);
+  font-weight: 500;
+}
+.two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xl);
+}
+.three {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-xl) var(--space-lg);
+}
+.pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.pick span {
+  margin-left: var(--space-xs);
+  color: var(--dim);
+  font-size: var(--label);
+  font-variant-numeric: tabular-nums;
+}
+.talk {
+  margin: 0;
+}
+.share {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+}
+.share .meter {
+  width: 64px;
+  min-width: 64px;
+}
+.best td:first-child {
+  color: var(--accent);
+}
+.range {
+  stroke: var(--key);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.chart .value {
+  fill: var(--ink);
+}
+.limits {
+  display: grid;
+  gap: var(--space-sm);
+  max-width: 74ch;
+  margin: 0;
+  padding: 0 0 0 1.1em;
+  color: var(--mut);
+  font-size: var(--lead);
+}
+.limits li::marker {
+  color: var(--dim);
+}
+
+@media (max-width: 60rem) {
+  :root {
+    --gutter: 16px;
+    --hero: 2.5rem;
+    --title: 1.75rem;
+  }
+  .bar nav {
+    gap: var(--space-md);
+  }
+  .bar nav a {
+    padding: var(--space-sm) 0;
+  }
+  main {
+    gap: var(--space-2xl);
+    padding-top: var(--space-xl);
+  }
+  .opening,
+  .two,
+  .three {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .button {
+    height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

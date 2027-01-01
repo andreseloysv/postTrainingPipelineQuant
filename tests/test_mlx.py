@@ -121,6 +121,20 @@ def test_reading_all_orders_at_once_equals_reading_every_order_alone(exact):
         np.testing.assert_allclose(got, expected, atol=5e-3)
 
 
+def test_weighing_replies_gives_what_learning_them_gives_and_leaves_no_gradient(exact):
+    rng = np.random.default_rng(4)
+    tasks = ArenaForge(Config(), MarketParams()).train(3, 3)
+    some = [lesson(exact, task, BOARD, rng.normal(0, 0.2, len(BOARD)), rng) for task in tasks]
+    _, learned = exact.learn(some, Aim(0.1, 0.3))
+    exact._grads = None
+    together, apart = exact.weigh(some), [exact.weigh([one])[0] for one in some]
+    assert exact._grads is None
+    for expected, *weighed in zip(learned, together, apart, strict=True):
+        for got in weighed:
+            for a, b in zip(got, expected, strict=True):
+                np.testing.assert_allclose(a, b, atol=5e-3)
+
+
 def test_prompts_without_a_common_start_and_tiny_replies_can_be_trained(exact, contexts):
     compacted = exact.start(COMPACTED, "SNAPSHOT", None)
     tiny = exact.encode("", contexts[0])
