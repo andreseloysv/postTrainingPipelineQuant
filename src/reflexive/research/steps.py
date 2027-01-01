@@ -42,6 +42,7 @@ class Step:
     planted: tuple[tuple[str, float], ...]
     shuffled: bool
     house: bool = False  # the house model is known, too
+    mixed: bool = False  # the lines stand in an order by lot, so that their place gives nothing away
 
     @property
     def plots(self) -> np.ndarray:
@@ -54,7 +55,8 @@ class Step:
     def order(self) -> np.ndarray:
         """The lines that can be read, the one with the clearest law first. One digit leaves ties, this has none."""
         clearest = np.abs(self.clear[PLOTS]).max(axis=1)
-        return np.argsort(np.where(self.there, -clearest, np.inf), kind="stable")[: self.there.sum()]
+        lines = np.argsort(np.where(self.there, -clearest, np.inf), kind="stable")[: self.there.sum()]
+        return np.random.default_rng([self.start, len(self.known), 11]).permutation(lines) if self.mixed else lines
 
     @property
     def open(self) -> np.ndarray:

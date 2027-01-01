@@ -186,6 +186,25 @@ promoted three times, and its frozen first champion falls from +0.155 to −0.05
 **Real prices.** The fast policy learned from hourly prices of five coins and took ten exams on the summer of 2025. The
 gate refused all ten. By the end the policy had learned to stay out.
 
+## A researcher on a real market
+
+A second experiment uses the same model and the same way to learn on 540 real coins, hour by hour since 2020. The model
+does not trade there. It reads which laws of the market are known and what they still miss, names the next law, and is
+paid by what the law explains in the months after. A law that is known already pays nothing, so the lessons get harder by
+themselves.
+
+In three runs the model learned to say *none* when prices are shuffled (98%), and it tells laws that last from luck better than
+the past itself does. That is not enough: a fixed list does it better, one ordinary regression explains more, and with the lines
+of its notes in another order the model names the wrong one. The gate let it pass once in twelve looks. The experiment is kept as
+a measuring stick.
+
+[How it works, what went wrong and what it does not show](docs/researcher.md). Two commands run it:
+
+```bash
+uv run python -m reflexive.market.archive    # the prices, once, about 20 minutes
+uv run reflexive research                    # 40 minutes with the language model
+```
+
 ## What is real and what is not
 
 - The model, its training and every number in the recordings come from this code on a laptop.

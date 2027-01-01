@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -170,6 +170,7 @@ class Study:
             return
         s = self.settings
         self.learner.set_state(self._average if self._champion is None else self._champion)
+        self.learner.save(self.folder / "examined")
         small = ByNumbers()
         order, rng = np.random.default_rng([s.seed, 5]).permutation(len(self.lessons)), np.random.default_rng(0)
         for k in range(len(order) // 16):
@@ -193,10 +194,11 @@ class Study:
                     if who in ("learner", "small reader", "fixed list"):
                         kept[f"{who}, {name}"] = scores.astype(np.float32)
                     self._emit("exam", part=name, who=who, **_verdict(steps, named))
+            # What the notes give away: the names of what they speak of, and the place of the clearest line
+            mixed = [replace(s, mixed=True) for s in questions["real"]]
             for who, reader in (("learner", self.learner), ("small reader", small)):
-                steps = questions["real"]
-                self._emit("exam", part="no names", who=who, **_verdict(steps, rivals.choose(steps, reader.scores(steps, names=False))))
-            self.folder.mkdir(parents=True, exist_ok=True)
+                for name, steps, names in (("no names", questions["real"], False), ("lines by lot", mixed, True)):
+                    self._emit("exam", part=name, who=who, **_verdict(steps, rivals.choose(steps, reader.scores(steps, names=names))))
             np.savez_compressed(self.folder / "exam.npz", **kept)
             markets = Library()
             for part, count in (("exam", s.exam_worlds // 4), *((part, min(len(markets.alone(part)), 40)) for part in ("shares", "coins, same months"))):

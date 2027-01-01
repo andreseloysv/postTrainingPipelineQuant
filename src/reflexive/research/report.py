@@ -4,19 +4,19 @@ from __future__ import annotations
 
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
-from reflexive.research import notes, rivals
+from reflexive.research import notes, pooled, rivals
 from reflexive.research.laws import NAMES, PLACE
 from reflexive.research.steps import DEPTH, KINDS, NONE, OF, Step, Workers, hidden_step, real_steps
 from reflexive.research.study import STRENGTHS
-from reflexive.research.worlds import PRICE
+from reflexive.research.worlds import PRICE, Library
 from reflexive.store import Store, plain
 
 TARGET = Path(__file__).parents[1] / "ui" / "recorded" / "research.json"
-TRIES = (1, 3, 10, 30, 100, 209)
 
 
 def results(store: Store, runs: list[int], folder: Path) -> dict:
@@ -30,22 +30,34 @@ def results(store: Store, runs: list[int], folder: Path) -> dict:
     worlds = started[runs[0]]["settings"]["exam_worlds"]
     with Workers() as workers:
         real = workers.steps(real_steps, [(i, 1, "exam") for i in range(worlds)])
+        after = workers.steps(real_steps, [(i, 5, "exam", False, True) for i in range(worlds // 2)])
         hidden = {kind: workers.steps(hidden_step, [(i, 3, "exam", kind, STRENGTHS[2]) for i in range(worlds // 8)]) for kind in KINDS}
+        count = {part: len(alone[runs[0]][part, "learner"]["laws"]) for part in ("exam", "shares", "coins, same months")}
+        when = {part: np.array(workers.all(_moment, [(i, 4, part) for i in range(some)])) for part, some in count.items()}
+        own = {part: workers.all(pooled.own, [(some, 4, part)])[0] for part, some in count.items() if part != "exam"}
+
+    def methods(part: str, after: str) -> list[dict]:
+        rows = [_alone(name, [alone[run][part + after, name] for run in runs], when[part]) for name in (*who, *["house model"] * (not after))]
+        if part in own:  # the same for all runs, and it chooses no laws, so it pays no price
+            known = alone[runs[0]][part, "house model"]["explains"] if after else 0
+            rows.append(_alone("own regression", [{"explains": np.subtract(own[part], known), "laws": [[]] * len(own[part])}], when[part]))
+        return rows
+
     saved = {run: np.load(folder / "research" / f"run-{run}" / "exam.npz") for run in runs}
     return {
-        "laws": len(NAMES), "price": PRICE, "who": who, "strengths": STRENGTHS, "tries": TRIES, "moments": len({s.moment for s in real}),
+        "laws": len(NAMES), "price": PRICE, "who": who, "strengths": STRENGTHS, "moments": len({s.moment for s in real}),
         "runs": [_course(run, started[run], events[run]) for run in runs],
         "references": {e["name"]: e["score"] for e in events[runs[0]] if e["type"] == "report" and e["name"] not in ("start", "learner")},
         "real": [_real(name, [exams[run]["real", name] for run in runs], [exams[run]["real", "learner"] for run in runs]) for name in who],
         "hidden": {kind: {name: [[exams[run][f"{kind} {s}", name]["hidden"] if s else _for_nothing(exams[run][f"{kind} {s}", name], hidden[kind]) for run in runs]
                                  for s in STRENGTHS] for name in who} for kind in KINDS},
+        "earned": {kind: {name: [np.mean([exams[run][f"{kind} {s}", name]["pays"] for run in runs]) for s in STRENGTHS] for name in who} for kind in KINDS},
         "silent": {name: [float(np.mean(exams[run]["shuffled", name]["silent"])) for run in runs] for name in who},
         "house": [_real(name, [exams[run]["real, house", name] for run in runs], [exams[run]["real, house", "learner"] for run in runs]) for name in who],
         "no_names": [_real(name, [exams[run]["no names", name] for run in runs], [exams[run]["real", name] for run in runs]) for name in ("learner", "small reader")],
-        "alone": {part + after: [_alone(name, [alone[run][part + after, name] for run in runs]) for name in (*who, *["house model"] * (not after))]
-                  for part in ("exam", "shares", "coins, same months") for after in ("", ", house")},
-        "chosen": {name: _tries(real, [saved[run][f"{name}, real"] for run in runs]) for name in ("learner", "small reader", "fixed list")}
-        | {"chance": _tries(real, [np.random.default_rng(k).random((len(real), NONE + 1)) for k in range(10)])},
+        "alone": {part + after: methods(part, after) for part in count for after in ("", ", house")},
+        "lasting": {part: _lasting(steps, {name: [saved[run][f"{name}, {part}"] for run in runs] for name in ("learner", "small reader", "fixed list")})
+                    for part, steps in (("real", real), ("real, house", after))},
         "questions": [_question(s, saved[runs[0]]["learner, real"][k]) for k, s in enumerate(real[:24])]
         + [_question(s, saved[runs[0]][f"learner, {kind} {STRENGTHS[2]}"][k]) for kind, steps in hidden.items() for k, s in enumerate(steps[:6])],
     }
@@ -74,7 +86,7 @@ def _real(name: str, exams: list[dict], learner: list[dict]) -> dict:
         "who": name, "by_step": [pays[known == k].mean() if (known == k).any() else None for k in range(DEPTH)], "pays": pays.mean(), "error": _error(pays, moment),
         "behind": (mine - pays).mean(), "behind_error": _error(mine - pays, moment),
         "behind_runs": [float(np.mean(np.subtract(a["pays"], b["pays"]))) for a, b in zip(learner, exams, strict=True)],
-        "runs": [float(np.mean(e["pays"])) for e in exams], "silent": float(np.mean([e["silent"] for e in exams])),
+        "runs": [float(np.mean(e["pays"])) for e in exams], "silent": float(np.mean([np.equal(e["named"], NONE) for e in exams])),
     }
 
 
@@ -83,25 +95,29 @@ def _for_nothing(exam: dict, steps: list[Step]) -> float:
     return float(np.mean([k != NONE and OF[k] == OF[PLACE[s.planted[0][0]]] for k, s in zip(exam["named"], steps, strict=True)]))
 
 
-def _alone(name: str, exams: list[dict]) -> dict:
+def _moment(library: Library, number: int, seed: int, part: str) -> int:
+    return library.draw(part, number, seed)[0].moment
+
+
+def _alone(name: str, exams: list[dict], moment: np.ndarray) -> dict:
+    """Markets with the same months are one observation in time. Their error is then one over markets, and it is too small."""
     explains, count = (np.array([x(e) for e in exams]) for x in (lambda e: e["explains"], lambda e: [len(laws) for laws in e["laws"]]))
     net = explains - PRICE * count
-    clock = np.mean([[any(law.startswith("the clock") for law in laws) for laws in e["laws"]] for e in exams])
-    return {"who": name, "explains": explains.mean(), "laws": count.mean(), "net": net.mean(), "runs": net.mean(axis=1), "clock": clock, "worlds": net.mean(axis=0)}
+    mine = net.mean(axis=0)
+    often = Counter(law for e in exams for laws in e["laws"] for law in laws).most_common(5)
+    return {
+        "who": name, "explains": explains.mean(), "laws": count.mean(), "net": net.mean(), "runs": net.mean(axis=1),
+        "error": _error(mine, moment if len(set(moment)) > 1 else np.arange(len(mine))), "often": [(law, n / net.size) for law, n in often],
+    }
 
 
-def _tries(steps: list[Step], scores: list[np.ndarray]) -> list[float]:
-    """Somebody says which laws to try on the past, and the best of them counts, or none if all of them look bad."""
-    free, seems, out = np.array([s.open[:-1] for s in steps]), np.array([s.seems[:-1] for s in steps]), []
-    for k in TRIES:
-        got = []
-        for score in scores:
-            liked = np.where(free, score[:, :-1], -np.inf)
-            tried = (np.argsort(np.argsort(-liked, axis=1), axis=1) < k) & free
-            named = rivals.choose(steps, np.column_stack([np.where(tried, seems, -np.inf), np.zeros(len(steps))]))
-            got.append(rivals.earned(steps, named).mean())
-        out.append(float(np.mean(got)))
-    return out
+def _lasting(steps: list[Step], scores: dict[str, list[np.ndarray]]) -> list[dict]:
+    """Who tells the laws that last from luck. What the past itself says about a law is the last row."""
+    by = {who: np.array([rivals.lasting(steps, x) for x in some]) for who, some in (scores | {"full search": [rivals.full_search(steps)]}).items()}
+    some = ~np.isnan(by["full search"][0])
+    moment, mine = np.array([s.moment for s in steps])[some], by["learner"].mean(axis=0)[some]
+    return [{"who": who, "value": x.mean(), "runs": x.mean(axis=1), "error": _error(x.mean(axis=0), moment),
+             "behind": (mine - x.mean(axis=0)).mean(), "behind_error": _error(mine - x.mean(axis=0), moment)} for who, x in ((w, v[:, some]) for w, v in by.items())]
 
 
 def _question(step: Step, scores: np.ndarray) -> dict:

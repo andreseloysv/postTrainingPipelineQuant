@@ -20,6 +20,18 @@ def earned(steps: Sequence[Step], named: np.ndarray) -> np.ndarray:
     return np.array([s.pays[k] for s, k in zip(steps, named, strict=True)])
 
 
+def lasting(steps: Sequence[Step], scores: np.ndarray) -> np.ndarray:
+    """Two laws look true on the past, and only one of them pays later. How often does that one get the higher number? One answer
+    for every question: 1 knows the later months, 0.5 is a coin that is tossed, and nan if all of them pay or none."""
+    out = np.full(len(steps), np.nan)
+    for i, (s, score) in enumerate(zip(steps, scores, strict=True)):
+        looks, pays = (s.open & (s.seems > 0))[:NONE], s.pays[:NONE] > 0
+        lasts, fades = score[:NONE][looks & pays], score[:NONE][looks & ~pays]
+        if len(lasts) and len(fades):
+            out[i] = ((lasts[:, None] > fades) + (lasts[:, None] == fades) / 2).mean()
+    return out
+
+
 def fixed_list(lessons: Sequence[Step]):
     """What every law paid in the lessons on average, with as much known. It names what paid most and reads nothing."""
     table = np.full((2, max(len(s.known) for s in lessons) + 1, NONE + 1), -np.inf)

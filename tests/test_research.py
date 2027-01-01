@@ -128,6 +128,15 @@ def test_research_starts_where_the_house_model_ends(library):
         assert gain == pytest.approx(told.mean() * 1000, abs=0.2)
 
 
+def test_a_regression_of_their_own_learns_what_only_these_markets_have(library):
+    worlds = [library.world("shares", (name,), library.draw("shares", 0, 0)[0].start, {"the clock, weekend": -0.8}) for name in library.alone("shares")]
+    markets = SimpleNamespace(house=library.house, draw=lambda part, number, seed: (worlds[number], None))
+    before = [pooled.explains(markets, number, 0, "shares") for number in range(3)]
+    assert np.mean(pooled.own(markets, 3, 0, "shares")) > np.mean(before) + 20
+    with pytest.raises(ValueError, match="different months"):  # the past of one would be the future of another
+        pooled.own(library, 3, 1, "gate")
+
+
 def test_nothing_pays_when_the_hours_are_shuffled(world):
     mixed = shuffle(world, np.random.default_rng(0))
     np.testing.assert_array_equal(np.sort(mixed.move[0]), np.sort(world.move[0]))
@@ -188,12 +197,28 @@ def test_every_answer_means_one_law_and_its_line_says_what_is_known_about_it(les
                 assert int(says) == step.plots[OF[k], research.SHOWN.index(name) + 3 * (use == "either")]
 
 
+def test_lines_by_lot_keep_their_digits_and_lose_their_place(lessons):
+    for step in lessons[:20]:
+        mixed = replace(step, mixed=True)
+        assert sorted(mixed.order) == sorted(step.order)
+        one, other = (notes.write(s, np.random.default_rng(0), 0).text for s in (step, mixed))
+        digits = lambda text: sorted(re.findall(r"^[A-Z]\. (.+)$", text, re.MULTILINE))  # noqa: E731
+        assert digits(one) == digits(other)
+    assert np.mean([replace(s, mixed=True).order[0] == s.order[0] for s in lessons]) < 0.3
+
+
 def test_nobody_names_what_is_known_or_missing(lessons):
     ways = [rivals.fixed_list(lessons), rivals.full_search, rivals.hindsight, rivals.some_tries(30, np.random.default_rng(0)), rivals.Reader()]
     for way in ways:
         for step, k in zip(lessons, rivals.choose(lessons, way(lessons)), strict=True):
             assert step.open[k]
     assert rivals.earned(lessons, rivals.choose(lessons, rivals.hindsight(lessons))).min() >= 0
+
+
+def test_who_knows_the_later_months_tells_every_lasting_law_from_luck(lessons):
+    mean = lambda scores: np.nanmean(rivals.lasting(lessons, scores))  # noqa: E731
+    assert mean(rivals.hindsight(lessons)) == 1 and mean(-rivals.hindsight(lessons)) == 0
+    assert mean(np.zeros((len(lessons), NONE + 1))) == 0.5
 
 
 def test_the_small_reader_learns_to_read(lessons):
@@ -239,7 +264,8 @@ def test_a_whole_run_with_the_small_reader(library, tmp_path, monkeypatch):
     types = [event["type"] for event in events]
     assert types.count("learned") == 8 and types.count("gate") == 2 and types[-1] == "finished"
     parts = {event["part"] for event in events if event["type"] == "exam"}
-    assert {"real", "real, house", "no names", "shuffled", "clock 0.0", "new column 0.6"} <= parts
+    assert {"real", "real, house", "no names", "lines by lot", "shuffled", "clock 0.0", "new column 0.6"} <= parts
+    assert (tmp_path / "research" / "run-1" / "examined" / "reader.npy").exists()
     alone = [event for event in events if event["type"] == "programme" and event["part"] in ("shares", "shares, house")]
     assert all(len(event["laws"]) == len(event["explains"]) == 3 for event in alone)
     for event in events:
@@ -253,4 +279,7 @@ def test_a_whole_run_with_the_small_reader(library, tmp_path, monkeypatch):
         assert sum(answer["share"] for answer in question["answers"]) < 1.001
         assert max(answer["pays"] for answer in question["answers"]) >= 0  # the best answer is there, and none pays 0
     script = (report.TARGET.parents[1] / "research.js").read_text()
-    assert all(re.search(rf'^  "?{name}"?: \[', script, re.MULTILINE) for name in shown["who"])
+    assert all(0 <= row["value"] <= 1 for rows in shown["lasting"].values() for row in rows)
+    everybody = {*shown["who"], *(row["who"] for rows in shown["alone"].values() for row in rows)}
+    assert "own regression" in everybody
+    assert all(re.search(rf'^  "?{name}"?: \[', script, re.MULTILINE) for name in everybody)

@@ -34,7 +34,7 @@ from reflexive.research.laws import MONTH, NAMES, PLACE
 HOUSE = Path("data/house.npy")  # the strengths of the house model, see pooled.py
 PRICE = 1.0  # what a law has to explain before it is worth having; about what the luckiest of 200 false ones seems to explain
 _TAILS = 3.0  # a Student t with three degrees of freedom: crashes are part of the market
-_INFO = 2 * _TAILS / (_TAILS + 3)  # what one hour can tell about the size of moves
+INFO = 2 * _TAILS / (_TAILS + 3)  # what one hour can tell about the size of moves
 _DOUBT = 400.0  # hours of doubt: a strength fitted on little data is made smaller
 
 
@@ -219,7 +219,7 @@ def fit(world: World, known: list[int]) -> np.ndarray:
     X = np.concatenate([np.vstack([world.table[known, c, :past], np.ones(past, np.float32)])[:, on[c]] for c in range(len(on))], axis=1)
     y, w = world.move[:, :past][on], np.zeros(len(known) + 1)
     w[-1] = -0.4
-    H = np.linalg.inv((X @ X.T).astype(float) * _INFO + 50 * np.eye(len(X)))
+    H = np.linalg.inv((X @ X.T).astype(float) * INFO + 50 * np.eye(len(X)))
     for _ in range(6):
         w += H @ (X @ pull(y * np.exp(-(w.astype(np.float32) @ X))).astype(np.float32))
     return w
@@ -237,13 +237,13 @@ def offers(world: World, known: list[int]) -> Offers:
         new += x[:, past:] @ asks[past:]
         size += np.einsum("ij,ij->i", x[:, :past], x[:, :past])  # all hours: a clock repeats, and a sample of them would fool it
         later += np.einsum("ij,ij->i", x[:, past:], x[:, past:])
-    strength = old / (size * _INFO + _DOUBT)
+    strength = old / (size * INFO + _DOUBT)
     if world.shuffled:
         new = np.zeros(many)
-    pays = (strength * new - strength**2 * later * _INFO / 2) / world.traded[:, past:].sum() * 1000 - PRICE
+    pays = (strength * new - strength**2 * later * INFO / 2) / world.traded[:, past:].sum() * 1000 - PRICE
     seems = strength * old / 2 / world.traded[:, :past].sum() * 1000 - PRICE
     pays[known] = seems[known] = -PRICE  # a law that is known adds nothing and still has its price
-    return Offers(pays, seems, old / np.sqrt(np.maximum(size, 1) * _INFO))
+    return Offers(pays, seems, old / np.sqrt(np.maximum(size, 1) * INFO))
 
 
 def explained(world: World, known: list[int]) -> float:
