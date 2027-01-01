@@ -2,18 +2,23 @@
 
 `real.py` holds five coins that are known to have survived. Here are all of them, also the ones that were removed since: whoever
 studies only what is still traded studies the winners. In 2026 the exchange began to list shares, metals, energy and funds in the
-same way. They are markets of another kind and go into a folder of their own. Downloads once, one file per market, then works
-offline.
+same way. They are markets of another kind and go into a folder of their own. So do the coins that are too young for research, or
+did not live that long. Downloads once, one file per market, then works offline.
+
+What is stored never changes. Later months are added one by one, each in its own folder, for whoever asks for them.
 """
 
 from __future__ import annotations
 
 import http.client
 import io
+import json
 import re
+import sys
 import threading
 import time
 import zipfile
+from calendar import monthrange
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -24,12 +29,17 @@ from xml.etree import ElementTree
 
 import numpy as np
 
-COINS, SHARES = Path("data/archive"), Path("data/others")
+COINS, SHARES, YOUNG = Path("data/archive"), Path("data/others"), Path("data/young")
+FUNDING, MONTHS = Path("data/funding"), Path("data/months")
+KINDS = Path("data/kinds.json")
 _OTHER_KIND = ("XAU XAG XPD XPT TSLA AMZN COIN CRCL HOOD INTC MSTR PLTR COPPER EWJ EWY GOOGL META NVDA PAYP AAPL AVGO BABA BZ CL MSFT MU "
                "NATGAS QQQ SNDK SPY TSM").split()  # all with eight months or more in November 2026
 _LISTING = ("s3-ap-northeast-1.amazonaws.com", "/data.binance.vision?delimiter=/&prefix=")
 _FILES = "data.binance.vision"
+_EXCHANGE = ("fapi.binance.com", "/fapi/v1/exchangeInfo")
 _PREFIX = "data/futures/um/monthly/klines/"
+_DAYS = "data/futures/um/daily/klines/"
+_FUNDING = "data/futures/um/monthly/fundingRate/"
 _TAG = "{http://s3.amazonaws.com/doc/2006-03-01/}"
 COLUMNS = ("close", "high", "low", "turnover", "trades", "bought")  # turnover and aggressive buying in USDT
 _PLACES = (4, 2, 3, 7, 8, 10)  # where they stand in the files
@@ -91,15 +101,23 @@ def contents(pool: ThreadPoolExecutor) -> dict[str, list[tuple[str, int]]]:
     return {name: files for name, files in zip(names, found, strict=True) if files}
 
 
-def read_bars(body: bytes) -> np.ndarray:
-    """Hours since 1970 and the columns of one monthly file."""
+def _rows(body: bytes) -> list[list[str]]:
     with zipfile.ZipFile(io.BytesIO(body)) as packed:  # read in memory, nothing is unpacked to the disk
         text = packed.read(packed.namelist()[0]).decode()
-    rows = [line.split(",") for line in text.splitlines() if line[:1].isdigit()]
-    bars = np.array([[row[0], *(row[i] for i in _PLACES)] for row in rows], dtype=float)
+    return [line.split(",") for line in text.splitlines() if line[:1].isdigit()]
+
+
+def read_bars(body: bytes) -> np.ndarray:
+    """Hours since 1970 and the columns of one file."""
+    bars = np.array([[row[0], *(row[i] for i in _PLACES)] for row in _rows(body)], dtype=float)
     if len(bars):
         bars[:, 0] //= np.where(bars[:, 0] > 1e14, 3_600_000_000, 3_600_000)  # some files count microseconds
     return bars
+
+
+def read_rates(body: bytes) -> np.ndarray:
+    """Hours since 1970 in which funding was settled, and the share of a position that longs paid to shorts then."""
+    return np.array([(round(int(row[0]) / (3.6e9 if len(row[0]) > 14 else 3.6e6)), float(row[2])) for row in _rows(body)], dtype=float).reshape(-1, 2)
 
 
 def on_a_grid(name: str, bars: np.ndarray) -> Coin:
@@ -152,7 +170,115 @@ def download(folder: Path, months: int = 0, only: Iterable[str] = (), say: Calla
                 say(f"{done} of {len(wanted)} coins, {size / 1e6:,.0f} MB in {time.time() - began:.0f} s")
 
 
+def kinds() -> dict[str, str]:
+    """What the markets of today are futures on, from the exchange's public list. It does not answer in every country: then the
+    list of the last time counts."""
+    try:
+        page = json.loads(_get(*_EXCHANGE))
+        KINDS.parent.mkdir(parents=True, exist_ok=True)
+        KINDS.write_text(json.dumps({market["symbol"]: market["underlyingType"] for market in page["symbols"]}))
+    except (OSError, ValueError):
+        if not KINDS.exists():
+            raise
+    return json.loads(KINDS.read_text())
+
+
+def download_young(say: Callable[[str], None] = print) -> None:
+    """All other coins. Who leaves them out knows which coins will last. What the exchange does not list any more was a coin."""
+    with ThreadPoolExecutor(16) as pool:
+        every = contents(pool)
+    known, kind = {*stored(COINS), *stored(SHARES)}, kinds()
+    download(YOUNG, only=[name for name in every if name not in known and kind.get(name, "COIN") == "COIN"], say=say)
+
+
+def download_funding(say: Callable[[str], None] = print) -> None:
+    """What the two sides of every future on a coin paid each other."""
+    FUNDING.mkdir(parents=True, exist_ok=True)
+    names = [name for folder in (COINS, YOUNG) for name in stored(folder) if not (FUNDING / f"{name}.npz").exists()]
+    with ThreadPoolExecutor(16) as pool:
+        lists = pool.map(lambda name: sorted(key for key, _ in _list(f"{_FUNDING}{name}/")[0] if key.endswith(".zip")), names)
+        for name, files in zip(names, lists, strict=True):
+            paid = [read_rates(body) for body in pool.map(lambda key: _get(_FILES, f"/{key}"), files)]
+            paid = np.concatenate([np.zeros((0, 2)), *paid])
+            half = FUNDING / f"{name}.part.npz"
+            np.savez_compressed(half, hour=paid[:, 0].astype(int), rate=paid[:, 1])
+            half.rename(FUNDING / f"{name}.npz")
+    say(f"{len(names)} more coins with funding")
+
+
+def download_month(month: str, say: Callable[[str], None] = print) -> None:
+    """One later month of every coin that is stored, such as "2027-01". Call it when the month is over. Some names of coins that
+    were removed belong to shares by now: these get no more months."""
+    folder, began = MONTHS / month, time.time()
+    if (folder / "complete").exists():
+        return
+    folder.mkdir(parents=True, exist_ok=True)
+    days = [f"{month}-{day:02d}" for day in range(1, monthrange(*map(int, month.split("-")))[1] + 1)]
+
+    def files(name: str) -> tuple[list[bytes], list[bytes]]:
+        """The file of a month appears some days after it, the files of its days on the next day."""
+        whole = _maybe(f"/{_PREFIX}{name}/1h/{name}-1h-{month}.zip")
+        bars = [whole] if whole else [body for day in days if (body := _maybe(f"/{_DAYS}{name}/1h/{name}-1h-{day}.zip"))]
+        return bars, [body for body in [_maybe(f"/{_FUNDING}{name}/{name}-fundingRate-{month}.zip")] if body]
+
+    kind = kinds()
+    names, last = [name for source in (COINS, YOUNG) for name in stored(source) if kind.get(name, "COIN") in ("COIN", "INDEX")], 0
+    with ThreadPoolExecutor(24) as pool:
+        for name, (bars, paid) in zip(names, pool.map(files, names), strict=True):
+            bars = np.concatenate([np.zeros((0, 1 + len(COLUMNS))), *map(read_bars, bars)])
+            if (bars[:, 4] > 0).any():
+                np.savez_compressed(folder / f"{name}.npz", bars=bars, rates=np.concatenate([np.zeros((0, 2)), *map(read_rates, paid)]))
+                last = max(last, int(bars[:, 0].max()))
+    over = np.datetime64(days[-1], "h").astype(int) + 23
+    if last < over:
+        raise ValueError(f"{month} is not over in the archive yet: its last hour there is {np.datetime64(last, 'h')}")
+    (folder / "complete").touch()
+    say(f"{month}: {len(list(folder.glob('*.npz')))} coins in {time.time() - began:.0f} s")
+
+
+def _maybe(path: str) -> bytes | None:
+    try:
+        return _get(_FILES, path)
+    except ValueError:  # there is no such file
+        return None
+
+
+def _later(name: str, months: Iterable[str], what: str) -> list[np.ndarray]:
+    """What was downloaded month by month. A coin that was removed has no file."""
+    for month in months:
+        if not (MONTHS / month / "complete").exists():
+            raise ValueError(f"{month} is not stored: python -m reflexive.market.archive {month} downloads it")
+    files = [MONTHS / month / f"{name}.npz" for month in months]
+    return [np.load(file)[what] for file in files if file.exists()]
+
+
+def grown(coin: Coin, months: Iterable[str]) -> Coin:
+    """The coin with later months at its end."""
+    if not (more := _later(coin.name, months, "bars")):
+        return coin
+    old = np.column_stack([coin.first_hour + np.arange(len(coin.close)), *(getattr(coin, column) for column in COLUMNS)])
+    return on_a_grid(coin.name, np.vstack([old, *more]))
+
+
+def rates(name: str, months: Iterable[str] = ()) -> tuple[np.ndarray, np.ndarray]:
+    """When funding was settled, in hours since 1970, and what longs paid to shorts. Nothing if nothing is stored."""
+    file, later = FUNDING / f"{name}.npz", _later(name, months, "rates")
+    if not file.exists():
+        return np.zeros(0, int), np.zeros(0)
+    with np.load(file) as saved:
+        hour = np.concatenate([saved["hour"], *(paid[:, 0] for paid in later)]).astype(int)
+        rate = np.concatenate([saved["rate"], *(paid[:, 1] for paid in later)])
+    hour, once = np.unique(hour, return_index=True)  # the first of these months may be stored twice: its file came before that of the prices
+    return hour, rate[once]
+
+
 if __name__ == "__main__":
-    download(COINS, 16)
-    download(SHARES, only=[f"{name}USDT" for name in _OTHER_KIND])
-    print(f"{len(stored(COINS))} coins and {len(stored(SHARES))} other markets, {date.today()}")
+    if sys.argv[1:]:
+        for wanted in sys.argv[1:]:
+            download_month(wanted)
+    else:
+        download(COINS, 16)
+        download(SHARES, only=[f"{name}USDT" for name in _OTHER_KIND])
+        download_young()
+        download_funding()
+        print(f"{len(stored(COINS))} coins, {len(stored(YOUNG))} young ones and {len(stored(SHARES))} other markets, {date.today()}")
