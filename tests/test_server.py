@@ -155,7 +155,7 @@ def test_the_page_is_served_and_always_fresh(client):
 
 def test_every_bundled_config_loads_and_is_offered():
     offered = configs.listing()
-    assert [c["file"] for c in offered] == ["fast", "laptop", "orders", "fills", "teacher", "restart", "real", "gpu"]
+    assert [c["file"] for c in offered] == ["fast", "laptop", "orders", "fills", "teacher", "restart", "twice", "real", "gpu"]
     assert all(c["name"] and c["says"] for c in offered)
     assert configs.find("../../etc/passwd") is None
 

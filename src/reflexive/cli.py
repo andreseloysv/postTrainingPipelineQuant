@@ -29,7 +29,7 @@ def main(argv: list[str] | None = None) -> None:
     page.set_defaults(do=_page)
 
     run = commands.add_parser("run", help="run the pipeline in this terminal")
-    run.add_argument("config", help="fast, laptop, orders, fills, teacher, restart, real, gpu, or a path to a TOML file")
+    run.add_argument("config", help="fast, laptop, orders, fills, teacher, restart, twice, real, gpu, or a path to a TOML file")
     run.add_argument("--steps", type=int)
     run.add_argument("--seed", type=int)
     run.add_argument("--stream", action="store_true", help=argparse.SUPPRESS)  # for runner.py

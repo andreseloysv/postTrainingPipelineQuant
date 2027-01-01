@@ -1,0 +1,38 @@
+name = "Qwen3 0.6B, every batch learned twice"
+says = "The run above. But every step learns from its windows twice, with two optimizer steps instead of one."
+backend = "mlx"
+seed = 12
+steps = 160
+
+[market]
+futures = 64
+impact = 0.6
+fill_noise = 0.2
+
+[harness]
+max_turns = 2
+
+[rl]
+learn_from = "orders"
+size_step = 0.01
+learn_gap = true
+teacher = 48000
+tasks = 18
+# The run above moves the weights once per batch of windows. Right after a promotion that is too little: the teacher knows
+# the new traps at once, and the model needs two gates to learn them. With two moves it needs one.
+epochs = 2
+lr = 3e-4
+ramp = 10
+relative = true
+kl_weight = 0.0
+cover = 0.1
+average = 0.9
+restart = true
+
+[warmup]
+demos = 256
+
+[eval]
+every = 40
+tasks = 384
+futures = 16

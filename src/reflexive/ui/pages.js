@@ -412,9 +412,12 @@ const views = {
         const { run, train } = state;
         const last = train.at(-1);
         maps.update(state);
-        gap.textContent = run.orders
-          ? "Nothing is written in training. The model reads all orders as one tree of words, and one pass says how likely each of them is."
-          : run.language_model ? "The sampler gap compares the model that answers with the one that learns. It has to stay near zero." : "";
+        gap.textContent = [
+          run.orders
+            ? "Nothing is written in training. The model reads all orders as one tree of words, and one pass says how likely each of them is."
+            : run.language_model && "The sampler gap compares the model that answers with the one that learns. It has to stay near zero.",
+          run.config.rl.epochs === 2 && "Every batch of windows is learned twice, with an optimizer step each time.",
+        ].filter(Boolean).join(" ");
         const rows = train.length > 400 ? train.filter((_, i) => i % 4 === 0) : train;
         curves.forEach((c) => c.update(rows, run));
         const writes = !run.orders;

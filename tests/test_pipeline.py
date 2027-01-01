@@ -201,6 +201,32 @@ def test_at_a_promotion_the_training_can_start_again_from_the_champion(tmp_path,
     assert any(rewards[True][s] != rewards[False][s] for s in range(first + 1, 61))
 
 
+def test_every_batch_can_be_learned_twice(tmp_path, monkeypatch):
+    read, learn = [], LinearPolicy.learn
+
+    def watched(self, lessons, aim):
+        before = self._t
+        metrics, logprobs = learn(self, lessons, aim)
+        read.append((pipeline.step, before, lessons, BOARD.on_board(np.zeros(49), np.exp(logprobs[0][0]))[1]))
+        return metrics, logprobs
+
+    monkeypatch.setattr(LinearPolicy, "learn", watched)
+    rl = RL(learn_from="orders", lr=0.04, tasks=16, kl_weight=0.1, average=0.9, epochs=2)
+    config = Config(seed=1, steps=3, market=Market(futures=16), rl=rl, eval=Eval(every=10, tasks=24, futures=1))
+    store = Store(tmp_path / "test.db")
+    pipeline = Pipeline(config, store, tmp_path)
+    assert pipeline.run() == "finished"
+    assert [step for step, *_ in read] == [1, 1, 2, 2, 3, 3]
+    moved = [moves - read[0][1] for _, moves, *_ in read]
+    assert moved == [0, 1, 2, 3, 4, 5], "the optimizer takes a step after each reading"
+    shown = [event["windows"][0]["policy"] for event in store.events(pipeline.run_id) if event["type"] == "orders"]
+    for (*_, lessons, before), (*_, again, after), policy in zip(read[::2], read[1::2], shown, strict=True):
+        assert again is lessons, "the second step learns from the same windows"
+        np.testing.assert_allclose(policy, before, atol=1e-4, err_msg="the page shows what the policy thought before it learned")
+        assert np.abs(after - before).max() > 1e-3
+    assert pipeline._averaged == 3, "the average takes the weights once per batch"
+
+
 def test_starting_again_is_not_offered_where_it_is_not_written():
     with pytest.raises(ValueError, match="starting again at a promotion"):
         Config(backend="tinker", rl=RL(restart=True))
