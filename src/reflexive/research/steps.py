@@ -10,16 +10,16 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from reflexive.research.laws import BLIND, CLOCKS, NAMES, ORDER_FLOW, PLACE, QUANTITIES, quantity
+from reflexive.research.laws import BLIND, CLOCKS, NAMES, ORDER_FLOW, PLACE, QUANTITIES, USES, quantity
 from reflexive.research.worlds import Library, World, explained, invent, offers, shuffle
 
 DEPTH = 8  # laws that a programme may have at most; on real prices four or five pay
 NONE = len(NAMES)  # to name no law: costs nothing, explains nothing
-SHOWN = ("hours", "day", "week")  # the spans that the notes speak of, and whether either side counts over a day
+SHOWN = ("hours", "day", "week")  # the spans that the notes speak of
 LINES = (*QUANTITIES, *(f"the clock, {c}" for c in CLOCKS))
 OF = np.array([LINES.index(quantity(name)) for name in NAMES])  # the line that a law belongs to
 PLOTS = np.array([
-    [PLACE[line]] * 4 if line.startswith("the clock") else [*(PLACE[f"{line}, {s}, plain"] for s in SHOWN), PLACE[f"{line}, day, either way"]]
+    [PLACE[line]] * len(USES) * len(SHOWN) if line.startswith("the clock") else [PLACE[f"{line}, {s}, {u}"] for u in USES for s in SHOWN]
     for line in LINES
 ])
 LEVELS = 9
@@ -43,8 +43,8 @@ class Step:
 
     @property
     def plots(self) -> np.ndarray:
-        """[lines, 4]: from -9 to +9, how much larger moves are than the known laws say when the line is high, over every span
-        that is shown, and when it is far from usual, on either side."""
+        """[lines, 6]: from -9 to +9, how much larger moves are than the known laws say when the line is high, over every span
+        that is shown, and then the same for when it is far from usual, on either side."""
         t = self.clear[PLOTS]
         return (np.sign(t) * np.searchsorted(_CUTS, np.abs(t))).astype(int)
 

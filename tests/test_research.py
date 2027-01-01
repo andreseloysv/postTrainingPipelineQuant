@@ -145,17 +145,25 @@ def test_lessons_never_speak_of_the_columns_that_come_later(lessons):
         assert not any(name in text for name in step.coins) and "202" not in text
 
 
-def test_every_answer_means_one_law(lessons):
+def test_every_answer_means_one_law_and_its_line_says_what_is_known_about_it(lessons):
     rng, every = np.random.default_rng(0), set(notes.spellings())
     for step in lessons[:20]:
         page = notes.write(step, rng, 0.5)
         assert set(page.replies) == set(np.flatnonzero(step.open)) and len(set(page.replies.values())) == len(page.replies)
         assert set(page.replies.values()) <= every
+        lines = dict(re.findall(r"^([A-Z])\. .+: (.+)$", page.text, re.MULTILINE))
+        most = [max(map(abs, map(int, re.findall(r"[+-]?\d", line)))) for line in lines.values()]
+        assert most == sorted(most, reverse=True)
         for k, reply in page.replies.items():
-            if k != NONE:
-                line = next(text for text in page.text.splitlines() if text.startswith(f"{reply.split()[-1]}. "))
-                assert all(part.removesuffix(" way") in reply for part in NAMES[k].split(", ")[1:]) or LINES[OF[k]] == NAMES[k]
-                assert str(abs(step.plots[OF[k], 0])) in line
+            *span, use, letter = reply.split() if k != NONE and LINES[OF[k]] != NAMES[k] else ("", "", reply)
+            if use:
+                assert NAMES[k].endswith(f", {' '.join(span)}, {use}" + " way" * (use == "either"))
+                shown = lines[letter].split(", either ")[use == "either"].split()
+                level = {" ".join(span): shown[shown.index(span[0]) + 1]} if " ".join(span) in research.SHOWN else {}
+            else:
+                level = {"hours": lines[letter]} if k != NONE else {}
+            for name, says in level.items():
+                assert int(says) == step.plots[OF[k], research.SHOWN.index(name) + 3 * (use == "either")]
 
 
 def test_nobody_names_what_is_known_or_missing(lessons):

@@ -166,7 +166,7 @@ function limits({ moments }) {
     h("ul", { class: "limits" }, [
       "It does not trade and it earns no money. It learns how large moves will be, not where they go.",
       "There are 209 laws to choose from. A computer tries them all in a tenth of a second, so here the full search is the better tool. The model matters where a try takes hours.",
-      "The notes already show a rough look at a third of the laws. The model reads that look, it does not invent a law.",
+      "The notes already show a rough look at half of the laws. The model reads that look, it does not invent a law.",
       `Coins move together, so the exam has only ${moments} observations that are really apart, one for every two months.`,
     ].map((text) => h("li", null, text))));
 }

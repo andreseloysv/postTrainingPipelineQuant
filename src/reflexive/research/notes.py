@@ -5,6 +5,8 @@ only ever names what has paid in a lesson before: a small model learned in our t
 whatever the notes showed. In the lessons many quantities carry a name that was made up, so that a name it has never met is
 nothing unusual. The letter comes last in the answer. Then all answers together are a tree of 25 words and not of 280, and a
 lesson takes two thirds of the time.
+
+The notes are a rough look at half of the laws, in steps of one digit, and what is missed most comes first.
 """
 
 from __future__ import annotations
@@ -49,6 +51,7 @@ def made_up(rng: np.random.Generator) -> str:
 def write(step: Step, rng: np.random.Generator, invented: float = 0.0) -> Notes:
     """`invented` is the share of the quantities whose name is made up."""
     there = rng.permutation(np.flatnonzero(step.there))
+    there = there[np.argsort(-np.abs(step.plots[there]).max(axis=1), kind="stable")]  # what is missed most comes first
     letters = dict(zip(there.tolist(), rng.choice(list(string.ascii_uppercase), len(there), replace=False).tolist(), strict=True))
     called = {line: made_up(rng) if rng.random() < invented else LINES[line] for line in letters}
     plots, lines = step.plots, []
@@ -58,12 +61,14 @@ def write(step: Step, rng: np.random.Generator, invented: float = 0.0) -> Notes:
         if LINES[line].startswith("the clock"):
             says = levels[0]
         else:
-            says = " ".join(f"{span} {level}" for span, level in zip((*SHOWN, "either"), levels, strict=True))
+            plain, either = (" ".join(map(" ".join, zip(SHOWN, some, strict=True))) for some in (levels[: len(SHOWN)], levels[len(SHOWN) :]))
+            says = f"{plain}, either {either}"
         lines.append(f"{letter}. {called[line]}: {says}")
     known = "\n".join(f"- {' '.join([*_how(k), called[OF[k]]])}" for k in step.known if step.there[OF[k]]) or "- none yet"
     text = (
         f"Laws that are known:\n{known}\n\n"
-        "What can be read, and what the known laws still miss when it is high (+ larger moves, - smaller moves, from 0 to 9):\n"
+        "What can be read, and what the known laws still miss when it is high (+ larger moves, - smaller moves, from 0 to 9), "
+        "the most first:\n"
         + "\n".join(lines) + "\n\nName the next law: span, use, letter. Or none."
     )
     replies = {int(k): " ".join([*_how(k), letters[OF[k]]]) for k in np.flatnonzero(step.open[:-1])}

@@ -54,7 +54,7 @@ def some_tries(tries: int, rng: np.random.Generator):
 
 _HOURS = np.array([next((h for s, h in SPANS.items() if s in name.split(", ")), 24) for name in NAMES], float)
 _EITHER = np.array(["either way" in name for name in NAMES])
-_NEAREST = np.where(_EITHER, len(SHOWN), np.abs(np.log(_HOURS[:, None] / np.array([SPANS[s] for s in SHOWN]))).argmin(axis=1))
+_NEAREST = np.abs(np.log(_HOURS[:, None] / np.array([SPANS[s] for s in SHOWN]))).argmin(axis=1) + len(SHOWN) * _EITHER
 _SPAN = np.array([[s in name.split(", ") for s in SPANS] for name in NAMES], float)
 _USE = np.array([[u in name.split(", ") for u in USES] for name in NAMES], float)
 _CLOCK = np.array([name.startswith("the clock") for name in NAMES], float)
