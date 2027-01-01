@@ -1,6 +1,7 @@
 """The researcher: worlds from invented prices, what laws pay there, the notes, and a whole small run. Runs without a network."""
 
 import io
+import re
 import zipfile
 from dataclasses import replace
 
@@ -9,13 +10,13 @@ import pytest
 
 from reflexive.market import archive
 from reflexive.market.archive import Coin
-from reflexive.research import laws, notes, rivals, study
+from reflexive.research import laws, notes, report, rivals, study
 from reflexive.research import steps as research
 from reflexive.research.laws import NAMES, ORDER_FLOW, PLACE
 from reflexive.research.steps import LINES, NONE, OF
 from reflexive.research.worlds import PARTS, PRICE, Library, explained, group, hour, invent, offers, shuffle
 from reflexive.rl.tree import Aim
-from reflexive.store import Store
+from reflexive.store import Store, plain
 
 
 def coin(name: str, seed: int, first: str = "2020-06-01", last: str = "2026-12-01") -> Coin:
@@ -212,3 +213,13 @@ def test_a_whole_run_with_the_small_reader(library, tmp_path, monkeypatch):
     assert all(len(event["laws"]) == len(event["explains"]) == 3 for event in alone)
     for event in events:
         study.say(event)
+    # What the page shows of it
+    shown = plain(report.results(store, [1], tmp_path))
+    assert len(shown["runs"][0]["scores"]) == 3 and set(shown["hidden"]) == set(research.KINDS)
+    assert all(len(found) == len(study.STRENGTHS) for kind in shown["hidden"].values() for found in kind.values())
+    for question in shown["questions"]:
+        assert question["notes"].startswith("Laws that are known:")
+        assert sum(answer["share"] for answer in question["answers"]) < 1.001
+        assert max(answer["pays"] for answer in question["answers"]) >= 0  # the best answer is there, and none pays 0
+    script = (report.TARGET.parents[1] / "research.js").read_text()
+    assert all(re.search(rf'^  "?{name}"?: \[', script, re.MULTILINE) for name in shown["who"])
